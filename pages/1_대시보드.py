@@ -2,6 +2,7 @@
 # 규칙/LLM 처리 비율을 보여 주고, 중요 발신자를 추가·삭제합니다(다음 메일부터 우선순위에 반영).
 from datetime import datetime, time, timedelta
 
+import altair as alt
 import pandas as pd
 import psycopg
 import streamlit as st
@@ -20,6 +21,23 @@ login()
 
 UNITS = {"일": "day", "주": "week", "월": "month"}
 JUDGE_NAMES = {"rule": "규칙", "llm": "LLM", "user": "직접 고침"}
+WEEKDAYS = "월화수목금토일"
+PRIORITY_MARK = {"높음": "🔴", "보통": "🟡", "낮음": "⚪"}
+PRIORITY_RGB = {"높음": "224,62,62", "보통": "229,181,58", "낮음": "138,143,152"}
+
+
+def due_text(deadline):
+    # 기한 → "12/09(수) · D-2". 없으면 "-"
+    if not deadline:
+        return "-"
+    left = (deadline - datetime.now(KST).date()).days
+    when = "D-day" if left == 0 else (f"D-{left}" if left > 0 else "지남")
+    return f"{deadline:%m/%d}({WEEKDAYS[deadline.weekday()]}) · {when}"
+
+
+def heat(value, top, rgb):
+    # 표 칸 배경색: 0 이면 없음, 클수록 진하게
+    return f"background-color: rgba({rgb},{0.15 + 0.55 * value / top:.2f})" if value else "color: #888"
 
 
 def period(unit, day):
@@ -66,6 +84,21 @@ tiles[2].metric("답하지 않은 회신 필요", len(waiting), help=f"회신 �
 tiles[3].metric("우선순위 높음", sum(r["priority"] == "높음" for r in received))
 tiles[4].metric("LLM 이 판단한 비율", f"{llm_share:.0%}", help="나머지는 규칙(또는 직접 고침)으로 정했습니다")
 
+st.markdown(f"#### 답하지 않은 회신 필요 메일 {len(waiting)}통")
+if waiting:
+    # 기한이 빠른 메일부터(기한 없는 메일은 뒤로), 같으면 먼저 받은 메일부터
+    waiting.sort(key=lambda r: (r["deadline"] is None, r["deadline"] or r["received_at"].date(), r["received_at"]))
+    st.dataframe(
+        [{"우선순위": f"{PRIORITY_MARK.get(r['priority'], '')} {r['priority']}",
+          "기한": due_text(r["deadline"]), "보낸 사람": mailer.display_sender(r["sender"], r["sender_address"]),
+          "제목": r["subject"], "계정": mailer.PROVIDER_NAMES[r["provider"]],
+          "받은 시각": kst_text(r["received_at"])} for r in waiting],
+        width="stretch", hide_index=True,
+        column_config={"제목": st.column_config.TextColumn(width="large")},
+    )
+else:
+    st.caption("모두 답했습니다. 보낸편지함에서 답장을 찾으면 여기서 빠집니다.")
+
 if not received and not sent:
     st.info("이 기간에는 메일이 없습니다. 단위나 기준 날짜를 바꿔 봅니다.")
 else:
@@ -80,15 +113,20 @@ else:
     with chart_right:
         if unit == "day":
             st.markdown("**시간대별 받은 메일 수**")
-            # 글자 이름표는 차트가 순서를 섞으므로 숫자(시)·날짜 값을 그대로 축으로 씁니다
-            index = pd.Index(range(24), name="시")
+            labels = [f"{h}시" for h in range(24)]
             counts = [sum(r["received_at"].astimezone(KST).hour == h for r in received) for h in range(24)]
         else:
             st.markdown("**날짜별 받은 메일 수**")
             days = [(start + timedelta(days=i)).date() for i in range((end - start).days)]
-            index = pd.DatetimeIndex(days, name="날짜")
+            labels = [f"{d:%m/%d}({WEEKDAYS[d.weekday()]})" for d in days]
             counts = [sum(r["received_at"].astimezone(KST).date() == d for r in received) for d in days]
-        st.bar_chart(pd.DataFrame({"메일 수": counts}, index=index), height=260)
+        # 글자 이름표를 쓰되 순서를 직접 정해 섞이지 않게 합니다(눈금도 한국어)
+        chart = alt.Chart(pd.DataFrame({"때": labels, "메일 수": counts})).mark_bar().encode(
+            x=alt.X("때:N", sort=labels, title=None, axis=alt.Axis(labelAngle=0 if len(labels) <= 7 else -45)),
+            y=alt.Y("메일 수:Q", title=None, axis=alt.Axis(tickMinStep=1)),
+            tooltip=["때", "메일 수"],
+        ).properties(height=260)
+        st.altair_chart(chart, width="stretch")
 
     table_left, table_right = st.columns(2)
     with table_left:
@@ -98,7 +136,12 @@ else:
              for c in classifier.CATEGORIES],
             index=classifier.CATEGORIES, columns=list(reversed(classifier.PRIORITIES)),
         )
-        st.table(grid)
+        # 0 은 흐리게, 값이 클수록 우선순위 색을 진하게
+        top = max(int(grid.to_numpy().max()), 1)
+        styled = grid.style.apply(
+            lambda col: [heat(v, top, PRIORITY_RGB[col.name]) for v in col], axis=0
+        ).format(lambda v: v if v else "·")
+        st.table(styled)
     with table_right:
         st.markdown("**누가 분류했는지**")
         by_judge = pd.DataFrame(
@@ -106,17 +149,6 @@ else:
             index=list(JUDGE_NAMES.values()),
         )
         st.table(by_judge)
-
-    st.markdown("**답하지 않은 회신 필요 메일**")
-    if waiting:
-        st.dataframe(
-            [{"받은 시각": kst_text(r["received_at"]), "계정": mailer.PROVIDER_NAMES[r["provider"]],
-              "보낸 사람": r["sender"] or r["sender_address"], "제목": r["subject"], "우선순위": r["priority"],
-              "기한": f"{r['deadline']:%m/%d}" if r["deadline"] else "-"} for r in waiting],
-            width="stretch", hide_index=True,
-        )
-    else:
-        st.caption("없습니다.")
 
 # ---------- 중요 발신자 ----------
 st.subheader("중요 발신자")

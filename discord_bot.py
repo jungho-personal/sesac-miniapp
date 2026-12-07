@@ -2,12 +2,14 @@
 # 실행: 감시 프로그램(watcher.py)이 DISCORD_BOT_TOKEN 이 있으면 함께 띄웁니다(Railway worker).
 #       uv run python discord_bot.py  (봇만 따로 띄웁니다. 시험용)
 # - 알림 대상: 회신 필요, 일정·요청, 알림·결제 중 우선순위 높음. 나머지는 보내지 않습니다
-# - 버튼: 브리핑 / 답장 초안 / 임시보관함에 저장 / 분류 고치기
+# - 메시지 모양: 알림·브리핑·초안은 Embed(우선순위 색 띠). 보낸 사람은 이름만(없으면 메일 아이디)
+# - 버튼: 초안 보기(또는 초안 만들기) / 브리핑 / 분류 고치기. 임시보관함에 저장은 초안 메시지에만 둡니다
 # - 대화: 봇 메시지에 답장(Reply)으로 말하면 그 메일, 그냥 말하면 가장 최근에 이야기한 메일을 두고
 #   초안 수정, 임시보관함 저장, 분류 변경, 질문 답변을 합니다. 앱은 메일을 보내지 않습니다(임시보관함 저장까지)
 # - DISCORD_USER_ID 로 정한 나에게만 DM 을 보내고, 나 말고 다른 사람의 버튼·말에는 답하지 않습니다
 import asyncio
 import os
+from datetime import datetime
 
 import discord
 from discord.ext import tasks
@@ -23,6 +25,9 @@ import mailer  # noqa: E402
 NOTIFY_SECONDS = 15  # 알림 보낼 메일을 DB 에서 확인하는 간격
 DISCORD_LIMIT = 1900  # Discord 메시지 한 통 글자 수 상한(2000)보다 조금 작게
 PRIORITY_MARK = {"높음": "🔴", "보통": "🟡", "낮음": "⚪"}
+PRIORITY_COLOR = {"높음": 0xE03E3E, "보통": 0xE5B53A, "낮음": 0x8A8F98}  # Embed 왼쪽 색 띠
+WEEKDAYS = "월화수목금토일"
+REPLY_HINT = "이 메시지에 답장(Reply)으로 고칠 점을 적으면 고쳐 드립니다."
 # 바꿀 자리: 알림 대상
 NOTIFY_CATEGORIES = {"회신 필요", "일정·요청"}
 NOTIFY_HIGH_ONLY = {"알림·결제"}
@@ -37,70 +42,126 @@ def should_notify(mail):
     return category in NOTIFY_CATEGORIES or (category in NOTIFY_HIGH_ONLY and mail.get("priority") == "높음")
 
 
-def head_line(mail):
-    # 알림 한 줄: 우선순위 · 분류 · 계정 / 보낸 사람 / 제목 / 기한·첨부
-    account = mailer.PROVIDER_NAMES.get(mail["provider"], mail["provider"])
-    lines = [
-        f"{PRIORITY_MARK.get(mail['priority'], '')} **{mail['priority']}** · {mail['category']} · {account}",
-        f"**보낸 사람** {mail['sender'] or mail['sender_address']}",
-        f"**제목** {mail['subject']}",
-    ]
-    extra = []
-    if mail.get("deadline"):
-        extra.append(f"기한 {mail['deadline']:%m/%d}")
-    if mail.get("attachments"):
-        extra.append(f"첨부 {len(mail['attachments'])}개")
-    if extra:
-        lines.append(" · ".join(extra))
-    if mail.get("briefing_kind") == "oneline" and mail.get("briefing"):
-        lines.append(f"> {mail['briefing']}")  # 한 줄 브리핑은 알림에 바로 붙입니다
-    return "\n".join(lines)
+def account_name(mail):
+    return mailer.PROVIDER_NAMES.get(mail["provider"], mail["provider"])
 
 
-def mail_view(mail, with_brief=True):
-    # 메일 하나에 붙는 버튼. custom_id 에 메일 번호를 넣어 봇을 다시 켜도 버튼이 동작합니다
+def sender_name(mail):
+    return mailer.display_sender(mail.get("sender"), mail.get("sender_address"))
+
+
+def deadline_text(deadline):
+    # 기한 → "12/09(수) · D-2", 오늘이면 "D-day", 지났으면 "기한 지남"
+    left = (deadline - datetime.now(assistant.KST).date()).days
+    when = "D-day" if left == 0 else (f"D-{left}" if left > 0 else "기한 지남")
+    return f"{deadline:%m/%d}({WEEKDAYS[deadline.weekday()]}) · {when}"
+
+
+def mail_embed(mail, title_prefix="", description=""):
+    # 메일 하나를 보여 주는 Embed: 우선순위 색 띠, 위에 우선순위·분류, 큰 글씨 제목, 아래에 보낸 사람·계정·기한·첨부 칸
+    priority = mail.get("priority") or "낮음"
+    embed = discord.Embed(title=cut(title_prefix + (mail.get("subject") or "(제목 없음)"), 256),
+                          description=cut(description, 4000) if description else None,
+                          color=PRIORITY_COLOR.get(priority, PRIORITY_COLOR["낮음"]))
+    embed.set_author(name=f"{PRIORITY_MARK.get(priority, '')} {priority} · {mail.get('category') or '분류 중'}")
+    return embed
+
+
+def notify_embed(mail):
+    # 새 메일 알림: 칸으로 보낸 사람 / 계정 / 기한 / 첨부. 한 줄 브리핑(알림·결제)은 본문에 바로 붙입니다
+    oneline = mail["briefing"] if mail.get("briefing_kind") == "oneline" and mail.get("briefing") else ""
+    embed = mail_embed(mail, description=oneline)
+    embed.add_field(name="보낸 사람", value=cut(sender_name(mail), 1000))
+    embed.add_field(name="계정", value=account_name(mail))
+    embed.add_field(name="​", value="​")  # 한 줄에 두 칸씩 보이게 빈칸을 넣습니다
+    embed.add_field(name="기한", value=deadline_text(mail["deadline"]) if mail.get("deadline") else "없음")
+    attachments = mail.get("attachments") or []
+    embed.add_field(name="첨부", value=f"{len(attachments)}개" if attachments else "없음")
+    embed.add_field(name="​", value="​")
+    return embed
+
+
+def notify_text(mail):
+    # 휴대폰 알림에 보일 한 줄(Embed 만 있으면 알림 미리보기가 비어 보입니다)
+    return f"📬 새 메일 · {PRIORITY_MARK.get(mail['priority'], '')} {mail['subject']}"
+
+
+def brief_embed(mail):
+    return mail_embed(mail, "📝 ", discord.utils.escape_markdown(mail.get("briefing") or "브리핑이 없습니다."))
+
+
+def mail_view(mail, on_draft=False):
+    # 메일 메시지마다 같은 줄의 버튼: [브리핑] [초안 보기 / 초안 만들기] [분류 고치기]
+    # 초안 메시지(on_draft)에서는 [초안 보기] 자리에 [임시보관함에 저장]을 둡니다(초안을 본 뒤에만 저장)
+    # custom_id 에 메일 번호를 넣어(ip:<행동>:<메일 id>) 봇을 다시 켜도 버튼이 동작합니다
     view = discord.ui.View(timeout=None)
     mail_id = mail["id"]
-    if with_brief and mail.get("briefing") and mail.get("briefing_kind") != "oneline":
-        view.add_item(discord.ui.Button(label="브리핑", custom_id=f"ip:brief:{mail_id}", style=discord.ButtonStyle.primary))
     if assistant.current_draft(mail):
-        view.add_item(discord.ui.Button(label="답장 초안", custom_id=f"ip:draft:{mail_id}"))
-        view.add_item(discord.ui.Button(label="임시보관함에 저장", custom_id=f"ip:save:{mail_id}",
-                                        style=discord.ButtonStyle.success))
+        if on_draft:
+            view.add_item(discord.ui.Button(label="임시보관함에 저장", emoji="📥", custom_id=f"ip:save:{mail_id}",
+                                            style=discord.ButtonStyle.success))
+        else:
+            view.add_item(discord.ui.Button(label="초안 보기", emoji="✉️", custom_id=f"ip:draft:{mail_id}",
+                                            style=discord.ButtonStyle.primary))
     elif mail.get("category") in classifier.PERSON_CATEGORIES:
-        view.add_item(discord.ui.Button(label="답장 초안 만들기", custom_id=f"ip:mkdraft:{mail_id}"))
+        view.add_item(discord.ui.Button(label="초안 만들기", emoji="✍️", custom_id=f"ip:mkdraft:{mail_id}"))
+    if mail.get("briefing") and mail.get("briefing_kind") != "oneline":
+        view.add_item(discord.ui.Button(label="브리핑", emoji="📝", custom_id=f"ip:brief:{mail_id}"))
     view.add_item(discord.ui.Select(
-        custom_id=f"ip:cat:{mail_id}", placeholder="분류 고치기",
+        custom_id=f"ip:cat:{mail_id}", placeholder="🏷️ 분류 고치기",
         options=[discord.SelectOption(label=name, default=name == mail.get("category")) for name in classifier.CATEGORIES],
     ))
     return view
 
 
-def draft_text(mail, note=""):
-    account = mailer.PROVIDER_NAMES.get(mail["provider"], mail["provider"])
-    draft = assistant.current_draft(mail)
-    room = DISCORD_LIMIT - 200 - len(note)
-    body = draft if len(draft) <= room else draft[:room] + "…(잘림)"
-    return (f"✉️ **답장 초안** · {account} 임시보관함에 저장 · 받는 사람 {mail['sender_address']}\n"
-            f"```\n{body}\n```\n{note}이 메시지에 답장(Reply)으로 고칠 점을 적으면 고쳐 드립니다.")
+def cc_text(mail):
+    # 전체 답장으로 참조에 들어갈 사람(아이디로 표시). 없으면 "없음"
+    cc = mailer.reply_cc(mailer.item_from_row(mail))
+    return f"{len(cc)}명 · " + ", ".join(mailer.display_sender(a) for a in cc) if cc else "없음"
 
 
-def cut(text):
-    return text if len(text) <= DISCORD_LIMIT else text[:DISCORD_LIMIT] + "…(잘림)"
+def draft_embed(mail):
+    # 답장 초안: 본문은 메일처럼 줄바꿈을 살려 보여 주고, 저장할 곳·받는 사람·제목을 칸으로 둡니다
+    subject = mail["subject"] if mail["subject"].lower().startswith("re:") else "Re: " + mail["subject"]
+    body = discord.utils.escape_markdown(assistant.current_draft(mail))
+    embed = discord.Embed(title="✉️ 답장 초안", description=cut(body, 4000),
+                          color=PRIORITY_COLOR.get(mail.get("priority"), PRIORITY_COLOR["낮음"]))
+    embed.add_field(name="저장할 곳", value=f"{account_name(mail)} 임시보관함")
+    embed.add_field(name="받는 사람", value=cut(sender_name(mail), 1000))
+    embed.add_field(name="참조", value=cut(cc_text(mail), 1000))
+    embed.add_field(name="제목", value=cut(subject, 1000), inline=False)
+    embed.set_footer(text=REPLY_HINT + " 메일은 보내지 않고 임시보관함에 저장만 합니다.")
+    return embed
+
+
+def cut(text, limit=DISCORD_LIMIT):
+    return text if len(text) <= limit else text[: limit - 5] + "…(잘림)"
 
 
 def save_to_drafts(mail, user_text=""):
-    # 지금 초안을 받은 계정의 임시보관함에 저장합니다(보내지 않음). 저장한 폴더 이름을 돌려줍니다
+    # 지금 초안을 받은 계정의 임시보관함에 저장합니다(보내지 않음). (폴더 이름, 메일함에서 여는 링크)를 돌려줍니다
     body = assistant.current_draft(mail)
     if not body:
         raise ValueError("저장할 초안이 없습니다")
-    folder = mailer.save_draft_for(mailer.item_from_row(mail), body)
+    folder, link = mailer.save_draft_info(mailer.item_from_row(mail), body)
     try:
         assistant.remember_reply(mail, mail.get("auto_draft_direction") or "Discord 에서 고친 답장", body)
     except Exception as error:  # noqa: BLE001 - 예시 기록 실패가 저장을 막지 않게 합니다
         log(f"보낸 답장 기록 실패: {type(error).__name__}")
     db.log_discord(mail["id"], "save", user_text, "", body)
-    return folder
+    return folder, link
+
+
+def saved_message(mail, folder, link):
+    # 저장 완료 안내와 "메일함에서 열기" 링크 버튼(누르면 브라우저로 메일함 웹이 열립니다. 자동으로 옮겨 가지는 않음)
+    account = account_name(mail)
+    text = f"✅ {account} 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요."
+    if not link:
+        return text, None
+    view = discord.ui.View(timeout=None)
+    label = "Gmail 에서 이 초안 열기" if mail["provider"] == "gmail" else f"{account} 임시보관함 열기"
+    view.add_item(discord.ui.Button(label=label, emoji="📬", url=link))
+    return text, view
 
 
 def make_draft(mail):
@@ -140,9 +201,12 @@ class InboxPilotBot(discord.Client):
         self.owner = await self.fetch_user(self.owner_id)
         log(f"접속했습니다: {self.user} → 알림 받을 사람 {self.owner.name}")
 
-    async def send_about(self, target, mail, text, view=None):
+    async def send_about(self, target, mail, text=None, view=None, embed=None):
         # 메일 이야기를 보내고, 그 메시지가 어느 메일인지 기록합니다(답장으로 대화할 때 씁니다)
-        message = await target.send(cut(text), view=view) if view else await target.send(cut(text))
+        extra = {"view": view} if view else {}
+        if embed is not None:
+            extra["embed"] = embed
+        message = await target.send(cut(text) if text else None, **extra)
         await asyncio.to_thread(db.remember_discord_message, message.id, mail["id"])
         return message
 
@@ -160,7 +224,7 @@ class InboxPilotBot(discord.Client):
                 await asyncio.to_thread(db.set_notify, mail["id"], "none")
                 continue
             try:
-                await self.send_about(self.owner, mail, "📬 새 메일\n" + head_line(mail), mail_view(mail))
+                await self.send_about(self.owner, mail, notify_text(mail), mail_view(mail), notify_embed(mail))
             except discord.HTTPException as error:
                 log(f"알림 보내기 실패(다음에 다시 시도): {error}")
                 return
@@ -186,16 +250,15 @@ class InboxPilotBot(discord.Client):
             if mail is None:
                 await channel.send("이 메일을 DB 에서 찾지 못했습니다.")
             elif action == "brief":
-                await self.send_about(channel, mail, f"📝 **브리핑** · {mail['subject']}\n{mail['briefing']}",
-                                      mail_view(mail, with_brief=False))
+                await self.send_about(channel, mail, view=mail_view(mail), embed=brief_embed(mail))
             elif action == "draft":
-                await self.send_about(channel, mail, draft_text(mail), mail_view(mail, with_brief=False))
+                await self.send_draft(channel, mail)
             elif action == "mkdraft":
                 fresh = await asyncio.to_thread(make_draft, mail)
-                await self.send_about(channel, fresh, draft_text(fresh), mail_view(fresh, with_brief=False))
+                await self.send_draft(channel, fresh)
             elif action == "save":
-                folder = await asyncio.to_thread(save_to_drafts, mail, "(버튼)")
-                await self.send_about(channel, mail, f"✅ 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요.")
+                saved = await asyncio.to_thread(save_to_drafts, mail, "(버튼)")
+                await self.send_about(channel, mail, *saved_message(mail, *saved))
             elif action == "cat":
                 category = interaction.data["values"][0]
                 if category == mail["category"]:
@@ -206,13 +269,17 @@ class InboxPilotBot(discord.Client):
             log(f"버튼 처리 실패 {custom_id}: {type(error).__name__}: {error}")
             await channel.send("처리하지 못했습니다. 잠시 뒤 다시 눌러 주세요.")
 
+    async def send_draft(self, channel, mail, note=""):
+        # 초안 메시지. note(고친 점 안내)는 Embed 위에 한 줄로 보입니다
+        text = f"✏️ {note}" if note else None
+        await self.send_about(channel, mail, text, mail_view(mail, on_draft=True), draft_embed(mail))
+
     async def reclassified(self, channel, mail, category, user_text):
         old = mail["category"]
         fresh = await asyncio.to_thread(change_category, mail, category, user_text)
         text = f"🏷️ 분류를 **{old} → {category}** 로 고쳤습니다(우선순위 {fresh['priority']})."
-        if fresh.get("briefing"):
-            text += f"\n📝 새 브리핑\n{fresh['briefing']}"
-        await self.send_about(channel, fresh, text, mail_view(fresh, with_brief=False))
+        embed = brief_embed(fresh) if fresh.get("briefing") else None
+        await self.send_about(channel, fresh, text, mail_view(fresh), embed)
 
     async def on_message(self, message):
         if message.author.bot or message.author.id != self.owner_id or message.guild is not None:
@@ -244,14 +311,13 @@ class InboxPilotBot(discord.Client):
             await asyncio.to_thread(db.set_working_draft, mail["id"], result["초안"])
             await asyncio.to_thread(db.log_discord, mail["id"], "draft_edit", text, before, result["초안"])
             fresh = await asyncio.to_thread(db.get_mail, mail["id"])
-            note = f"{result['답']}\n" if result["답"] else ""
-            await self.send_about(channel, fresh, draft_text(fresh, note), mail_view(fresh, with_brief=False))
+            await self.send_draft(channel, fresh, result["답"])
         elif action == "저장":
             if not assistant.current_draft(mail):
                 await self.send_about(channel, mail, "이 메일에는 아직 답장 초안이 없습니다. 어떤 답장을 쓸지 말씀해 주세요.")
                 return
-            folder = await asyncio.to_thread(save_to_drafts, mail, text)
-            await self.send_about(channel, mail, f"✅ 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요.")
+            saved = await asyncio.to_thread(save_to_drafts, mail, text)
+            await self.send_about(channel, mail, *saved_message(mail, *saved))
         elif action == "분류 변경":
             if result["분류"] == mail["category"]:
                 await self.send_about(channel, mail, f"이미 {mail['category']} 로 분류된 메일입니다.")

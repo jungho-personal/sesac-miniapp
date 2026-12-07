@@ -15,6 +15,7 @@ from email import message_from_bytes
 from email.header import decode_header, make_header
 from email.message import EmailMessage, Message
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr, parsedate_to_datetime
+from urllib.parse import quote
 
 from imapclient import DRAFT, IMAPClient
 from imapclient.imapclient import DRAFTS
@@ -22,6 +23,28 @@ from imapclient.imapclient import DRAFTS
 # 계정 이름과 .env 변수 이름 앞부분을 잇습니다(예: naver → NAVER_EMAIL)
 PROVIDERS = {"naver": "NAVER", "gmail": "GMAIL"}
 PROVIDER_NAMES = {"naver": "네이버", "gmail": "Gmail"}
+# 메일함 웹의 임시보관함 주소("메일함에서 열기" 링크). 네이버는 메일 한 통을 여는 주소 방식이 없어 임시보관함 폴더(folders/3)까지만 엽니다
+DRAFTS_URLS = {"naver": "https://mail.naver.com/v2/folders/3", "gmail": "https://mail.google.com/mail/u/0/#drafts"}
+
+
+# 표시 이름으로 치지 않는 값(이름 칸에 이런 글이 들어 있으면 이름이 없는 것으로 봅니다)
+EMPTY_NAMES = {"", "null", "none", "nil", "undefined", "unknown", "이름없음", "이름 없음", "(이름없음)", "(이름 없음)"}
+
+
+def display_sender(sender, address=""):
+    # 화면·Discord 에 보일 보낸 사람: 표시 이름. 이름이 없으면 메일 주소의 아이디(@ 앞부분)
+    name, parsed = parseaddr(sender or "")
+    name = name.strip().strip('"').strip()
+    if name.lower() in EMPTY_NAMES:
+        name = ""
+    if name and "@" not in name:
+        return name
+    if parsed and "@" not in parsed and parsed.strip().lower() not in EMPTY_NAMES:
+        return parsed.strip()  # 주소 없이 이름만 적힌 경우
+    for value in (parsed, address, name, sender):
+        if value and "@" in value:
+            return value.split("@", 1)[0].strip(' "<') or "-"  # 이름 없음 → 아이디
+    return "-"
 
 # 분류 규칙에 쓸 머리글(대량 발송 표시 등). 메일마다 이 머리글만 골라 저장합니다
 RULE_HEADERS = ["In-Reply-To", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted", "X-Mailer", "Reply-To", "Return-Path"]
@@ -131,10 +154,12 @@ class MailClient:
         self._deliver(msg)
         return msg
 
-    def _message(self, to, subject, body, in_reply_to="", references=""):
+    def _message(self, to, subject, body, in_reply_to="", references="", cc=None):
         msg = EmailMessage()
         msg["From"] = self.address
         msg["To"] = to
+        if cc:
+            msg["Cc"] = ", ".join(cc)
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
         msg["Message-ID"] = make_msgid(domain=self.address.split("@")[-1] or None)
@@ -146,6 +171,7 @@ class MailClient:
 
     def reply_message(self, original, body):
         # 원 메일(MailItem)의 보낸 사람에게 가는 "Re: 제목" 답장 메일을 만듭니다(같은 스레드로 묶이는 머리글 포함)
+        # 전체 답장: 원 메일을 함께 받은 다른 사람(받는 사람·참조)은 참조(Cc)에 넣습니다(reply_cc)
         if original.provider != self.provider:
             raise ValueError(
                 f"{PROVIDER_NAMES[original.provider]}로 받은 메일은 {PROVIDER_NAMES[original.provider]} 계정으로만 답장합니다"
@@ -153,7 +179,8 @@ class MailClient:
         subject = original.subject
         if not subject.lower().startswith("re:"):
             subject = "Re: " + subject
-        return self._message(original.sender_address, subject, body, original.message_id, original.references)
+        return self._message(original.sender_address, subject, body, original.message_id, original.references,
+                             cc=reply_cc(original))
 
     def reply(self, original, body):
         # 답장을 SMTP 로 바로 보냅니다(앱 화면에서는 쓰지 않습니다)
@@ -162,13 +189,13 @@ class MailClient:
         return msg
 
     def save_draft(self, original, body):
-        # 답장을 이 계정의 임시보관함에 저장하고 폴더 이름을 돌려줍니다. 메일은 보내지 않습니다
+        # 답장을 이 계정의 임시보관함에 저장하고 (폴더 이름, 초안의 Message-ID)를 돌려줍니다. 메일은 보내지 않습니다
         msg = self.reply_message(original, body)
         with IMAPClient(self.imap_server, port=self.imap_port, ssl=True, timeout=60) as client:
             client.login(self.address, self.password)
             folder = client.find_special_folder(DRAFTS) or self._env("DRAFTS_FOLDER") or "Drafts"
             client.append(folder, msg.as_bytes(), flags=[DRAFT])
-        return folder
+        return folder, msg["Message-ID"]
 
     def _deliver(self, msg):
         if self.smtp_security == "starttls":
@@ -210,8 +237,22 @@ def reply_from(original, body):
 
 
 def save_draft_for(original, body):
-    # 원 메일을 받은 계정의 임시보관함에 답장 초안을 저장합니다. 보내는 것은 사람이 메일함에서 직접 합니다
-    return MailClient(original.provider).save_draft(original, body)
+    # 원 메일을 받은 계정의 임시보관함에 답장 초안을 저장하고 폴더 이름을 돌려줍니다. 보내는 것은 사람이 메일함에서 직접 합니다
+    return save_draft_info(original, body)[0]
+
+
+def save_draft_info(original, body):
+    # save_draft_for 와 같고, (폴더 이름, 메일함에서 그 초안을 여는 링크)를 돌려줍니다
+    folder, message_id = MailClient(original.provider).save_draft(original, body)
+    return folder, drafts_link(original.provider, message_id)
+
+
+def drafts_link(provider, message_id=""):
+    # 메일함 웹에서 임시보관함을 여는 주소. Gmail 은 Message-ID 를 주면 그 초안 한 통만 찾는 검색 주소
+    # (u/0 은 브라우저에 처음 로그인한 구글 계정입니다. 계정이 여러 개면 다른 계정이 열릴 수 있습니다)
+    if provider == "gmail" and message_id:
+        return "https://mail.google.com/mail/u/0/#search/" + quote(f"rfc822msgid:{message_id.strip().strip('<>')}", safe="")
+    return DRAFTS_URLS.get(provider, "")
 
 
 def parse_message(provider, uid, raw):
@@ -233,7 +274,25 @@ def item_from_row(row):
         message_id=row["message_id"],
         references=row["references_"],
         received_ts=received.timestamp() if received else 0.0,
+        to=list(row.get("to_addresses") or []),
+        cc=list(row.get("cc_addresses") or []),
     )
+
+
+def my_addresses():
+    # .env 에 적은 내 계정 주소들(소문자). 전체 답장의 참조에서 나를 빼는 데 씁니다
+    return {MailClient(name).address.lower() for name in PROVIDERS if MailClient(name).address}
+
+
+def reply_cc(original):
+    # 전체 답장의 참조: 원 메일의 받는 사람 + 참조 − 나(내 모든 계정) − 원 메일을 보낸 사람. 순서는 원 메일 그대로, 중복 없음
+    skip = my_addresses() | {(original.sender_address or "").lower()}
+    result = []
+    for address in list(original.to or []) + list(original.cc or []):
+        address = (address or "").strip().lower()
+        if address and "@" in address and address not in skip and address not in result:
+            result.append(address)
+    return result
 
 
 def dedup_key(message_id, sender, received_ts, subject):

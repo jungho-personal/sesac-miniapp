@@ -105,130 +105,151 @@ def clear_draft():
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 state = st.session_state
 
-# 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
-st.set_page_config(page_title="InboxPilot", layout="wide")
-st.title("InboxPilot")
-login()
-st.write("네이버·Gmail 에 새 메일이 오면 감시 프로그램이 분류해 저장합니다. 메일을 골라 답장 방향을 적으면 참고 자료를 찾아 답장 초안을 써서 임시보관함에 넣어 둡니다. 보내기는 메일함에서 직접 합니다.")
-if not os.getenv("UPSTAGE_API_KEY"):
-    st.warning("API 키가 없습니다. " + KEY_HELP)
-try:
-    prepare_db()
-    accounts = mailer.configured_providers()
-    rows = db.list_mails(LIST_LIMIT)
-except (psycopg.Error, RuntimeError) as error:
-    st.error(f"DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다. ({type(error).__name__})")
-    st.stop()
-state.setdefault("latest_id", max((row["id"] for row in rows), default=None))
-watch_new_mail()
 
-# ---------- 기능 1: 받은편지함 목록 ----------
-st.subheader("받은편지함")
-names = [mailer.PROVIDER_NAMES[name] for name in accounts]
-st.caption(f"연결한 계정: {', '.join(names) or '없음'} · {REFRESH_SECONDS}초마다 새 메일을 확인합니다. "
-           "목록이 늘지 않으면 감시 프로그램(uv run python watcher.py)이 켜져 있는지 확인합니다.")
+def inbox_page():
+    # 1차 제출 화면: 받은편지함 목록에서 메일을 골라 답장 방향을 적고 초안을 만들어 임시보관함에 저장합니다
+    # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
+    st.title("직접 답장 쓰기")
+    login()
+    st.write("네이버·Gmail 에 새 메일이 오면 감시 프로그램이 분류해 저장합니다. 메일을 골라 답장 방향을 적으면 참고 자료를 찾아 답장 초안을 써서 임시보관함에 넣어 둡니다. 보내기는 메일함에서 직접 합니다.")
+    if not os.getenv("UPSTAGE_API_KEY"):
+        st.warning("API 키가 없습니다. " + KEY_HELP)
+    try:
+        prepare_db()
+        accounts = mailer.configured_providers()
+        rows = db.list_mails(LIST_LIMIT)
+    except (psycopg.Error, RuntimeError) as error:
+        st.error(f"DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다. ({type(error).__name__})")
+        st.stop()
+    state.setdefault("latest_id", max((row["id"] for row in rows), default=None))
+    watch_new_mail()
 
-shown = st.multiselect("볼 계정", options=accounts, default=accounts, format_func=lambda name: mailer.PROVIDER_NAMES[name])
-reply_only = st.toggle("회신 필요만 보기")
-visible = [row for row in rows if row["provider"] in shown and (not reply_only or row["category"] == "회신 필요")]
+    # ---------- 기능 1: 받은편지함 목록 ----------
+    st.subheader("받은편지함")
+    names = [mailer.PROVIDER_NAMES[name] for name in accounts]
+    st.caption(f"연결한 계정: {', '.join(names) or '없음'} · {REFRESH_SECONDS}초마다 새 메일을 확인합니다. "
+               "목록이 늘지 않으면 감시 프로그램(uv run python watcher.py)이 켜져 있는지 확인합니다.")
 
-if visible:
-    table = [
-        {
-            "계정": mailer.PROVIDER_NAMES.get(row["provider"], row["provider"]),
-            "받은 시각": kst_text(row["received_at"]),
-            "보낸 사람": row["sender"],
-            "제목": row["subject"],
-            "분류": row["category"] or "분류 중",
-            "우선순위": row["priority"] or "-",
-            "판단 근거": row["reason"] or "-",
-            "요약": "\n".join(row["summary"] or []) or "-",
-        }
-        for row in visible
-    ]
-    st.dataframe(table, width="stretch", hide_index=True)
-else:
-    st.info("보여 줄 메일이 없습니다. 감시 프로그램이 켜져 있으면 새 메일이 오는 대로 여기에 나타납니다.")
+    shown = st.multiselect("볼 계정", options=accounts, default=accounts, format_func=lambda name: mailer.PROVIDER_NAMES[name])
+    reply_only = st.toggle("회신 필요만 보기")
+    visible = [row for row in rows if row["provider"] in shown and (not reply_only or row["category"] == "회신 필요")]
 
-pending = [row for row in rows if row["analyzed_at"] is None]
-if pending and st.button(f"분류 안 된 메일 {len(pending)}통 지금 분류하기"):
-    for row in pending:
-        if run_feature(feature_1, row) is None:
-            break
-    st.rerun()
+    if visible:
+        table = [
+            {
+                "계정": mailer.PROVIDER_NAMES.get(row["provider"], row["provider"]),
+                "받은 시각": kst_text(row["received_at"]),
+                "보낸 사람": row["sender"],
+                "제목": row["subject"],
+                "분류": row["category"] or "분류 중",
+                "우선순위": row["priority"] or "-",
+                "판단 근거": row["reason"] or "-",
+                "요약": "\n".join(row["summary"] or []) or "-",
+            }
+            for row in visible
+        ]
+        st.dataframe(table, width="stretch", hide_index=True)
+    else:
+        st.info("보여 줄 메일이 없습니다. 감시 프로그램이 켜져 있으면 새 메일이 오는 대로 여기에 나타납니다.")
 
-# ---------- 기능 2: 답장 초안과 임시보관함 저장 ----------
-st.subheader("답장")
-mails_by_id = {row["id"]: row for row in visible}
-picked = st.selectbox(
-    "답장할 메일",
-    options=list(mails_by_id),
-    index=None,
-    format_func=lambda mail_id: mail_label(mails_by_id[mail_id]),
-    placeholder="메일을 고릅니다",
-    on_change=clear_draft,
-)
-if picked is not None:
-    chosen = mails_by_id[picked]
-    if chosen.get("briefing"):
-        with st.expander("브리핑(감시 프로그램이 자동으로 만듦)", expanded=True):
-            st.text(chosen["briefing"])
-    if chosen.get("auto_draft") and st.button("자동 초안 불러오기"):
+    pending = [row for row in rows if row["analyzed_at"] is None]
+    if pending and st.button(f"분류 안 된 메일 {len(pending)}통 지금 분류하기"):
+        for row in pending:
+            if run_feature(feature_1, row) is None:
+                break
+        st.rerun()
+
+    # ---------- 기능 2: 답장 초안과 임시보관함 저장 ----------
+    st.subheader("답장")
+    mails_by_id = {row["id"]: row for row in visible}
+    picked = st.selectbox(
+        "답장할 메일",
+        options=list(mails_by_id),
+        index=None,
+        format_func=lambda mail_id: mail_label(mails_by_id[mail_id]),
+        placeholder="메일을 고릅니다",
+        on_change=clear_draft,
+    )
+    if picked is not None:
+        chosen = mails_by_id[picked]
+        if chosen.get("briefing"):
+            with st.expander("브리핑(감시 프로그램이 자동으로 만듦)", expanded=True):
+                st.text(chosen["briefing"])
+        if chosen.get("auto_draft") and st.button("자동 초안 불러오기"):
+            clear_draft()
+            state.draft, state.draft_for, state.draft_direction = chosen["auto_draft"], picked, chosen["auto_draft_direction"]
+            state.draft_sources, state.draft_examples = chosen["auto_draft_sources"] or [], 0
+
+    direction = st.text_input("답장 방향 한 줄", placeholder="예: 12월 9일까지 견적서를 보내겠다고 회신", on_change=clear_draft)
+
+    if st.button("답장 초안 만들기"):
         clear_draft()
-        state.draft, state.draft_for, state.draft_direction = chosen["auto_draft"], picked, chosen["auto_draft_direction"]
-        state.draft_sources, state.draft_examples = chosen["auto_draft_sources"] or [], 0
+        if picked is None:
+            st.info("답장할 메일을 먼저 고릅니다.")  # 빈 입력은 호출하지 않습니다
+        elif not direction.strip():
+            st.info("답장 방향이 비어 있습니다. 한 줄로 적은 뒤 다시 누릅니다.")
+        else:
+            result = run_feature(feature_2, mails_by_id[picked], direction.strip())
+            if result is not None and not result["초안"]:
+                state.retry_direction = True
+            elif result:
+                state.draft, state.draft_for, state.draft_direction = result["초안"], picked, direction.strip()
+                state.draft_sources, state.draft_examples = result["자료"], result["예시 수"]
 
-direction = st.text_input("답장 방향 한 줄", placeholder="예: 12월 9일까지 견적서를 보내겠다고 회신", on_change=clear_draft)
+    if state.get("retry_direction"):
+        st.warning(RETRY_DIRECTION)
 
-if st.button("답장 초안 만들기"):
-    clear_draft()
-    if picked is None:
-        st.info("답장할 메일을 먼저 고릅니다.")  # 빈 입력은 호출하지 않습니다
-    elif not direction.strip():
-        st.info("답장 방향이 비어 있습니다. 한 줄로 적은 뒤 다시 누릅니다.")
-    else:
-        result = run_feature(feature_2, mails_by_id[picked], direction.strip())
-        if result is not None and not result["초안"]:
-            state.retry_direction = True
-        elif result:
-            state.draft, state.draft_for, state.draft_direction = result["초안"], picked, direction.strip()
-            state.draft_sources, state.draft_examples = result["자료"], result["예시 수"]
+    has_draft = bool(state.get("draft")) and state.get("draft_for") == picked and picked in mails_by_id
+    if has_draft:
+        mail = mails_by_id[picked]
+        account = mailer.PROVIDER_NAMES[mail["provider"]]
+        subject = mail["subject"] if mail["subject"].lower().startswith("re:") else "Re: " + mail["subject"]
+        cc = mailer.reply_cc(mailer.item_from_row(mail))  # 전체 답장: 함께 받은 사람은 참조로
+        st.caption(f"저장할 계정: {account} 임시보관함 · 받는 사람: {mail['sender_address']} · "
+                   f"참조: {', '.join(cc) or '없음'} · 제목: {subject}")
+        st.caption(f"참고한 자료: {', '.join(state.draft_sources) or '없음'} · 참고한 예전 답장: {state.draft_examples}통")
+        st.text_area("답장 초안(고칠 수 있습니다)", value=state.draft, key="draft_box", height=200)
 
-if state.get("retry_direction"):
-    st.warning(RETRY_DIRECTION)
-
-has_draft = bool(state.get("draft")) and state.get("draft_for") == picked and picked in mails_by_id
-if has_draft:
-    mail = mails_by_id[picked]
-    account = mailer.PROVIDER_NAMES[mail["provider"]]
-    subject = mail["subject"] if mail["subject"].lower().startswith("re:") else "Re: " + mail["subject"]
-    st.caption(f"저장할 계정: {account} 임시보관함 · 받는 사람: {mail['sender_address']} · 제목: {subject}")
-    st.caption(f"참고한 자료: {', '.join(state.draft_sources) or '없음'} · 참고한 예전 답장: {state.draft_examples}통")
-    st.text_area("답장 초안(고칠 수 있습니다)", value=state.draft, key="draft_box", height=200)
-
-# 앱은 메일을 보내지 않습니다. 받은 계정의 임시보관함에 저장만 하고, 발송은 사람이 메일함에서 직접 합니다
-if st.button("임시보관함에 저장", type="primary", disabled=not has_draft):
-    mail = mails_by_id[picked]
-    account = mailer.PROVIDER_NAMES[mail["provider"]]
-    body = state.get("draft_box", state.draft).strip()
-    if not body:
-        st.info("초안이 비어 있어 저장하지 않았습니다.")
-    else:
-        try:
-            with st.spinner("임시보관함에 저장하고 있습니다"):
-                folder = mailer.save_draft_for(mailer.item_from_row(mail), body)
-        except (imaplib.IMAP4.error, IMAPClientError, OSError) as error:
-            # 서버가 돌려준 원문은 화면에 보이지 않고 서버 로그에만 남깁니다(AI 코드 리뷰 반영)
-            print(f"[임시보관함 저장 실패] {mail['provider']}: {type(error).__name__}: {error}", flush=True)
-            st.error("임시보관함에 저장하지 못했습니다. .env(배포에서는 Railway 변수)의 IMAP 설정과 앱 비밀번호를 확인합니다.")
+    # 앱은 메일을 보내지 않습니다. 받은 계정의 임시보관함에 저장만 하고, 발송은 사람이 메일함에서 직접 합니다
+    if st.button("임시보관함에 저장", type="primary", disabled=not has_draft):
+        mail = mails_by_id[picked]
+        account = mailer.PROVIDER_NAMES[mail["provider"]]
+        body = state.get("draft_box", state.draft).strip()
+        if not body:
+            st.info("초안이 비어 있어 저장하지 않았습니다.")
         else:
             try:
-                assistant.remember_reply(mail, state.draft_direction, body)
-            except psycopg.Error:
-                st.warning("임시보관함에는 저장했지만 DB 에 기록하지 못했습니다.")
-            clear_draft()
-            state.flash = f"{account} 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요."
-            st.rerun()
+                with st.spinner("임시보관함에 저장하고 있습니다"):
+                    folder, link = mailer.save_draft_info(mailer.item_from_row(mail), body)
+            except (imaplib.IMAP4.error, IMAPClientError, OSError) as error:
+                # 서버가 돌려준 원문은 화면에 보이지 않고 서버 로그에만 남깁니다(AI 코드 리뷰 반영)
+                print(f"[임시보관함 저장 실패] {mail['provider']}: {type(error).__name__}: {error}", flush=True)
+                st.error("임시보관함에 저장하지 못했습니다. .env(배포에서는 Railway 변수)의 IMAP 설정과 앱 비밀번호를 확인합니다.")
+            else:
+                try:
+                    assistant.remember_reply(mail, state.draft_direction, body)
+                except psycopg.Error:
+                    st.warning("임시보관함에는 저장했지만 DB 에 기록하지 못했습니다.")
+                clear_draft()
+                state.flash = f"{account} 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요."
+                state.flash_link = (link, "Gmail 에서 이 초안 열기" if mail["provider"] == "gmail" else f"{account} 임시보관함 열기")
+                st.rerun()
 
-if state.get("flash"):
-    st.success(state.pop("flash"))
+    if state.get("flash"):
+        st.success(state.pop("flash"))
+        link, label = state.pop("flash_link", ("", ""))
+        if link:
+            st.link_button(label, link, icon="📬")  # 새 탭으로 메일함 웹을 엽니다(자동으로 옮겨 가지는 않음)
+
+
+# 화면 목록: 2차의 대시보드를 처음 화면으로 두고, 1차 제출 화면(inbox_page)은 맨 아래 "직접 답장 쓰기"로 둡니다
+# st.navigation 을 쓰면 pages/ 폴더를 자동으로 읽지 않으므로 화면을 더하면 여기에도 적습니다
+st.set_page_config(page_title="InboxPilot", page_icon="📬", layout="wide")
+if not state.get("logged_in"):
+    st.title("InboxPilot")
+login()  # 로그인 전에는 메뉴도 보이지 않습니다
+st.navigation([
+    st.Page("pages/1_대시보드.py", title="대시보드", icon="📊", default=True),
+    st.Page("pages/2_이력.py", title="이력", icon="🗂️"),
+    st.Page(inbox_page, title="직접 답장 쓰기(1차)", icon="✍️", url_path="reply"),
+]).run()
