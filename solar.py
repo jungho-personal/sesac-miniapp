@@ -16,3 +16,17 @@ def chat(messages, model="solar-mini-4-5", **settings):
     response.raise_for_status()
     result = response.json()
     return result
+
+
+EMBED_URL = "https://api.upstage.ai/v1/embeddings"
+EMBED_DIM = 4096  # Upstage 임베딩 벡터 길이
+
+
+def embed(texts, kind="passage"):
+    # 글 목록을 벡터 목록으로 바꿉니다. 저장할 자료는 kind="passage", 검색할 질문은 kind="query"
+    headers = {"Authorization": "Bearer " + os.getenv("UPSTAGE_API_KEY", "")}
+    body = {"model": f"embedding-{kind}", "input": list(texts)}
+    response = requests.post(EMBED_URL, headers=headers, json=body, timeout=60)
+    response.raise_for_status()
+    data = sorted(response.json()["data"], key=lambda item: item["index"])
+    return [item["embedding"] for item in data]

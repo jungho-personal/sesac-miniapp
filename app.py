@@ -1,31 +1,44 @@
 # 미니 앱: Streamlit 화면 하나에 Solar 호출을 이은 앱입니다.
 # 실행: uv run streamlit run app.py
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
+# InboxPilot 화면: 감시 프로그램(watcher.py)이 DB 에 저장한 메일 목록을 보여 주고,
+# 참고 자료를 찾아 답장 초안을 쓴 뒤, 확인을 거쳐 그 메일을 받은 계정으로 답장합니다.
+import hmac
+import imaplib
 import os
+import smtplib
 
+import psycopg
 import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-from solar import chat
+import assistant
+import db
+import mailer
+from assistant import kst_text
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
-SYSTEM_PROMPT = "너는 글을 요약하는 도우미다. 받은 글을 한국어 세 줄로 요약한다. 글에 없는 내용은 쓰지 않는다."
-MODEL = "solar-mini-4-5"
-TEMPERATURE = 0.3  # 낮을수록 같은 입력에 비슷한 답이 나옵니다
-MAX_TOKENS = 2000  # 답 길이의 상한(토큰 수). 작으면 답이 중간에 잘립니다
+# 프롬프트와 생성 파라미터는 감시 프로그램과 같이 쓰므로 assistant.py 에 있습니다
+# (CLASSIFY_PROMPT, REPLY_PROMPT, MODEL, TEMPERATURE, MAX_TOKENS)
+LIST_LIMIT = 50  # 목록에 보여 줄 최근 메일 수
+REFRESH_SECONDS = 30  # 새 메일이 저장됐는지 확인하는 간격(초)
 
 KEY_HELP = ".env 파일에 UPSTAGE_API_KEY=키 한 줄을 적고 저장합니다. 배포한 앱은 Streamlit Secrets 에 같은 이름으로 넣습니다."
+RETRY_DIRECTION = "답장 방향을 다시 입력해 주세요"
 
 
 # 바꿀 자리: 기능 함수 두 자리. 기능 1 은 예시입니다. 기능 2 는 같은 모양으로 이 아래에 만듭니다
-def feature_1(text):
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": text},
-    ]
-    result = chat(messages, model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
-    return result["choices"][0]["message"]["content"]
+def feature_1(mail):
+    # 메일 한 통 → 분류, 우선순위, 판단 근거, 3줄 요약을 DB 에 저장(감시 프로그램이 못 한 메일을 다시 분류할 때)
+    result = assistant.classify(mail)
+    db.save_analysis(mail["id"], result)
+    return result
+
+
+def feature_2(mail, direction):
+    # 메일 한 통과 답장 방향 → 참고 자료를 찾아 존댓말 답장 초안. 방향이 관계없으면 초안이 빈 글
+    return assistant.draft_reply(mail, direction)
 
 
 def error_text(error):
@@ -51,27 +64,181 @@ def run_feature(feature, *inputs):
     try:
         with st.spinner("Solar 가 답을 쓰고 있습니다"):
             return feature(*inputs)
-    except (KeyError, IndexError, ValueError):  # 답이 예상과 다른 모양일 때
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError):  # 답이 예상과 다른 모양일 때
         st.error("Solar 가 예상과 다른 응답을 돌려줬습니다. 잠시 뒤 다시 누릅니다.")
     except requests.RequestException as error:
         st.error(error_text(error))
+    except psycopg.Error:
+        st.error("DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다.")
     return None
 
 
+def login():
+    # .env 의 LOGIN_PASSWORD(숫자 4자리)를 맞게 넣어야 화면이 열립니다
+    expected = os.getenv("LOGIN_PASSWORD", "")
+    if not expected:
+        st.error("LOGIN_PASSWORD 가 없어 화면을 열 수 없습니다. .env(배포에서는 Railway 변수)에 숫자 4자리를 넣습니다.")
+        st.stop()
+    if st.session_state.get("logged_in"):
+        return
+    with st.form("login"):
+        password = st.text_input("비밀번호 4자리", type="password", max_chars=4)
+        if st.form_submit_button("들어가기", type="primary"):
+            if hmac.compare_digest(password, expected):
+                st.session_state.logged_in = True
+                st.rerun()
+            st.error("비밀번호가 맞지 않습니다.")
+    st.stop()
+
+
+@st.cache_resource(show_spinner=False)
+def prepare_db():
+    db.init_db()  # 표가 없으면 만듭니다(앱이 켜질 때 한 번)
+    return True
+
+
+@st.fragment(run_every=REFRESH_SECONDS)
+def watch_new_mail():
+    # 감시 프로그램이 새 메일을 저장하면 화면 전체를 다시 그립니다. 입력하던 글과 초안은 그대로 남습니다
+    try:
+        latest = db.latest_mail_id()
+    except psycopg.Error:
+        return
+    if st.session_state.get("latest_id") != latest:
+        st.session_state.latest_id = latest
+        st.rerun(scope="app")
+
+
+def mail_label(mail):
+    account = mailer.PROVIDER_NAMES.get(mail["provider"], mail["provider"])
+    return f"[{account}] {kst_text(mail['received_at'])} · {mail['sender']} · {mail['subject']}"
+
+
+def clear_draft():
+    for name in ("draft", "draft_for", "draft_direction", "draft_sources", "draft_examples",
+                 "confirm_send", "draft_box", "retry_direction"):
+        st.session_state.pop(name, None)
+
+
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
+state = st.session_state
 
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
-st.set_page_config(page_title="글 세 줄 요약")
-st.title("글 세 줄 요약")
-st.write("글을 붙여 넣고 버튼을 누르면 Solar 가 세 줄로 요약합니다.")
+st.set_page_config(page_title="InboxPilot", layout="wide")
+st.title("InboxPilot")
+login()
+st.write("네이버·Gmail 에 새 메일이 오면 감시 프로그램이 분류해 저장합니다. 메일을 골라 답장 방향을 적으면 참고 자료를 찾아 답장 초안을 써 줍니다.")
 if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
+try:
+    prepare_db()
+    accounts = mailer.configured_providers()
+    rows = db.list_mails(LIST_LIMIT)
+except (psycopg.Error, RuntimeError) as error:
+    st.error(f"DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다. ({type(error).__name__})")
+    st.stop()
+state.setdefault("latest_id", max((row["id"] for row in rows), default=None))
+watch_new_mail()
 
-text = st.text_area("요약할 글")
-if st.button("요약하기", type="primary"):
-    if not text.strip():
-        st.info("입력 칸이 비어 있습니다. 내용을 적은 뒤 다시 누릅니다.")  # 빈 입력은 호출하지 않습니다
+# ---------- 기능 1: 받은편지함 목록 ----------
+st.subheader("받은편지함")
+names = [mailer.PROVIDER_NAMES[name] for name in accounts]
+st.caption(f"연결한 계정: {', '.join(names) or '없음'} · {REFRESH_SECONDS}초마다 새 메일을 확인합니다. "
+           "목록이 늘지 않으면 감시 프로그램(uv run python watcher.py)이 켜져 있는지 확인합니다.")
+
+shown = st.multiselect("볼 계정", options=accounts, default=accounts, format_func=lambda name: mailer.PROVIDER_NAMES[name])
+reply_only = st.toggle("회신 필요만 보기")
+visible = [row for row in rows if row["provider"] in shown and (not reply_only or row["category"] == "회신 필요")]
+
+if visible:
+    table = [
+        {
+            "계정": mailer.PROVIDER_NAMES.get(row["provider"], row["provider"]),
+            "받은 시각": kst_text(row["received_at"]),
+            "보낸 사람": row["sender"],
+            "제목": row["subject"],
+            "분류": row["category"] or "분류 중",
+            "우선순위": row["priority"] or "-",
+            "판단 근거": row["reason"] or "-",
+            "요약": "\n".join(row["summary"] or []) or "-",
+        }
+        for row in visible
+    ]
+    st.dataframe(table, width="stretch", hide_index=True)
+else:
+    st.info("보여 줄 메일이 없습니다. 감시 프로그램이 켜져 있으면 새 메일이 오는 대로 여기에 나타납니다.")
+
+pending = [row for row in rows if row["analyzed_at"] is None]
+if pending and st.button(f"분류 안 된 메일 {len(pending)}통 지금 분류하기"):
+    for row in pending:
+        if run_feature(feature_1, row) is None:
+            break
+    st.rerun()
+
+# ---------- 기능 2: 답장 초안과 보내기 ----------
+st.subheader("답장")
+mails_by_id = {row["id"]: row for row in visible}
+picked = st.selectbox(
+    "답장할 메일",
+    options=list(mails_by_id),
+    index=None,
+    format_func=lambda mail_id: mail_label(mails_by_id[mail_id]),
+    placeholder="메일을 고릅니다",
+    on_change=clear_draft,
+)
+direction = st.text_input("답장 방향 한 줄", placeholder="예: 12월 9일까지 견적서를 보내겠다고 회신", on_change=clear_draft)
+
+if st.button("답장 초안 만들기"):
+    clear_draft()
+    if picked is None:
+        st.info("답장할 메일을 먼저 고릅니다.")  # 빈 입력은 호출하지 않습니다
+    elif not direction.strip():
+        st.info("답장 방향이 비어 있습니다. 한 줄로 적은 뒤 다시 누릅니다.")
     else:
-        answer = run_feature(feature_1, text)
-        if answer:
-            st.write(answer)
+        result = run_feature(feature_2, mails_by_id[picked], direction.strip())
+        if result is not None and not result["초안"]:
+            state.retry_direction = True
+        elif result:
+            state.draft, state.draft_for, state.draft_direction = result["초안"], picked, direction.strip()
+            state.draft_sources, state.draft_examples = result["자료"], result["예시 수"]
+
+if state.get("retry_direction"):
+    st.warning(RETRY_DIRECTION)
+
+has_draft = bool(state.get("draft")) and state.get("draft_for") == picked and picked in mails_by_id
+if has_draft:
+    mail = mails_by_id[picked]
+    account = mailer.PROVIDER_NAMES[mail["provider"]]
+    subject = mail["subject"] if mail["subject"].lower().startswith("re:") else "Re: " + mail["subject"]
+    st.caption(f"보내는 계정: {account} · 받는 사람: {mail['sender_address']} · 제목: {subject}")
+    st.caption(f"참고한 자료: {', '.join(state.draft_sources) or '없음'} · 참고한 예전 답장: {state.draft_examples}통")
+    st.text_area("답장 초안(고칠 수 있습니다)", value=state.draft, key="draft_box", height=200)
+
+if st.button("보내기", disabled=not has_draft):
+    state.confirm_send = True
+
+if has_draft and state.get("confirm_send"):
+    mail = mails_by_id[picked]
+    account = mailer.PROVIDER_NAMES[mail["provider"]]
+    st.warning(f"{account} 계정으로 {mail['sender_address']} 에게 이 답장을 보냅니다. 보낸 메일은 되돌릴 수 없습니다.")
+    left, right = st.columns(2)
+    if left.button("확인하고 보내기", type="primary"):
+        body = state.get("draft_box", state.draft).strip()
+        if not body:
+            st.info("초안이 비어 있어 보내지 않았습니다.")
+        else:
+            try:
+                with st.spinner("보내고 있습니다"):
+                    mailer.reply_from(mailer.item_from_row(mail), body)
+            except (smtplib.SMTPException, imaplib.IMAP4.error, OSError) as error:
+                st.error(f"보내지 못했습니다. .env 의 SMTP 설정과 앱 비밀번호를 확인합니다. ({error})")
+            else:
+                try:
+                    assistant.remember_reply(mail, state.draft_direction, body)
+                except psycopg.Error:
+                    st.warning("답장은 보냈지만 DB 에 기록하지 못했습니다.")
+                st.success(f"{account} 계정으로 답장을 보냈습니다.")
+                clear_draft()
+    if right.button("취소"):
+        state.confirm_send = False
+        st.rerun()

@@ -41,10 +41,10 @@
 
 | 번호 | 입력 | 확인할 점 | 결과(예, 아니요) |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
+| 1 | Gmail 에서 네이버로 A4 복사용지 200박스 견적 요청 메일(12월 10일까지 회신)을 보내고 버튼은 누르지 않음 | 2분 안에 목록에 보임 / 회신 필요 / 높음 / 요약에 12월 10일 / 읽지 않음 유지 | 예(55초) / 예 / 예 / 예 / 예 |
+| 2 | 1번 메일 + 답장 방향 "12월 9일까지 견적서를 보내겠다고 회신", 참고 자료 2개(견적 회신 규칙, 답장 말투)를 넣은 상태 | 존댓말 / 12월 9일 포함 / 금액 지어내지 않음 / 참고 자료 이름 표시 / 받은 계정(네이버)으로 Re: 제목, 같은 스레드로 도착 | 예 / 예 / 예(금액은 견적서로 안내) / 예 / 예 |
+| 3 | 메일을 고르지 않고, 또 메일만 고르고 답장 방향을 비운 채 "답장 초안 만들기" | 안내 문장 / Solar 호출 없음(터미널 로그) / 발송 없음 | 예 / 예 / 예 |
+| 4 | 1번 메일 + 답장 방향 "김치찌개 레시피 알려줘" | "답장 방향을 다시 입력해 주세요" 안내 / 보내기 비활성화 | 예 / 예 |
 
 ### 자가 채점
 
@@ -79,3 +79,10 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 | 날짜 | 받은 요청 | 바꾼 파일 | 바꾼 내용 |
 |---|---|---|---|
 | 2026-12-07 | Codex 대신 Claude 로 수업을 따라가도록 AGENTS.md 를 Claude 도 참조하게 해 달라 | CLAUDE.md(새 파일), README.md | CLAUDE.md 에서 @AGENTS.md 로 규칙을 불러오고, "Codex" 안내가 Claude 에도 적용된다고 적음 |
+| 2026-12-07 | 네이버·Gmail 메일 연동 설정을 .env 변수로 두고 메일 작업을 클래스로 만들어 달라 | .env.example, mailer.py(새 파일), README.md | .env.example 에 MAIL_PROVIDER 와 NAVER_·GMAIL_ 계정, 앱 비밀번호, IMAP·SMTP 서버·포트 변수를 더하고, IMAP 읽기(읽음 처리 안 함)와 SMTP 답장(Re:, 스레드 묶기)을 하는 MailClient 클래스를 만듦 |
+| 2026-12-07 | 네이버·Gmail 메일을 함께 읽고, 받은 계정(도메인)으로 답장하게 해 달라. MAIL_PROVIDER 로 한 계정만 고정되는 문제 | mailer.py, .env.example, README.md | MAIL_PROVIDER 를 없애고 채워 둔 계정을 모두 읽어 시간순으로 합치는 fetch_all, 받은 계정으로 답장하는 reply_from 을 더함. 메일마다 받은 계정을 기록하고 다른 계정으로는 답장하지 않게 막음 |
+| 2026-12-07 | .env 값으로 Gmail↔네이버 답장 테스트 후 다음 작업(앱 화면)으로 넘어가기 | app.py, .claude/launch.json(새 파일), README.md | 실제 계정으로 양방향 발송·답장을 확인한 뒤 app.py 를 InboxPilot 화면으로 바꿈: 두 계정 메일 불러오기, Solar 분류·우선순위·근거·3줄 요약, 답장 방향으로 존댓말 초안, 관계없는 방향이면 안내와 보내기 비활성화, 확인 단계를 거쳐 받은 계정으로 답장 발송. 미리보기 실행 설정 추가 |
+| 2026-12-07 | 감시 프로그램(B안), Railway Postgres+pgvector, 4자리 로그인으로 방향을 정하고 requirements.md 를 고친 뒤 진행 | requirements.md, .env.example, README.md | 기획·구조·체크리스트·테스트를 감시 프로그램(watcher.py), DB 저장, 참고 자료 RAG(knowledge/, ingest.py), 로그인 기준으로 고침. .env.example 에 LOGIN_PASSWORD, DATABASE_URL 변수 추가 |
+| 2026-12-07 | 감시 프로그램, Railway Postgres(pgvector), 참고 자료 RAG, 4자리 로그인 구현 진행 | watcher.py, db.py, assistant.py, ingest.py, knowledge/견적_회신_규칙.md, knowledge/답장_말투.md(새 파일), app.py, mailer.py, solar.py, pyproject.toml, uv.lock, README.md | IMAP IDLE(안 되면 주기 확인)로 새 메일만 받아 inboxpilot 스키마에 저장·분류하는 감시 프로그램, 참고 자료와 예전 답장을 벡터로 찾아 초안에 넣는 RAG, 로그인과 DB 목록·30초 자동 갱신 화면, Upstage 임베딩 함수 추가. psycopg, imapclient 패키지 추가 |
+| 2026-12-07 | 새 pgvector DB 로 표 만들기·자료 넣기·감시 프로그램·테스트 진행 | watcher.py, README.md | 네이버는 IDLE 을 지원하지 않고 접속을 오래 두면 서버가 끊어, IDLE 이 안 되는 계정은 확인할 때마다 접속하고 바로 나오도록 바꿈 |
+| 2026-12-07 | 로그인 후 화면 테스트 2~4 진행 | README.md | 테스트 입력 4개 결과(모두 예)를 "테스트 결과" 표에 적음 |

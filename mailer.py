@@ -1,0 +1,230 @@
+# 메일 계정(네이버, Gmail)에 IMAP 으로 접속해 받은편지함을 읽고, SMTP 로 답장을 보내는 클래스입니다.
+# 계정 주소, 앱 비밀번호, 서버 주소와 포트는 모두 .env 에서 읽습니다. 변수 이름은 .env.example 에 있습니다.
+# .env 에 채워 둔 계정은 모두 함께 읽고(fetch_all), 답장은 그 메일을 받은 계정으로 보냅니다(reply_from).
+#   네이버로 받은 메일 → 네이버 계정으로 답장, Gmail 로 받은 메일 → Gmail 계정으로 답장
+# 접속이나 로그인에 실패하면 imaplib.IMAP4.error, smtplib.SMTPException, OSError 가 그대로 올라갑니다.
+import imaplib
+import os
+import re
+import smtplib
+from dataclasses import dataclass
+from email import message_from_bytes
+from email.header import decode_header, make_header
+from email.message import EmailMessage, Message
+from email.utils import formatdate, make_msgid, parseaddr, parsedate_to_datetime
+
+# 계정 이름과 .env 변수 이름 앞부분을 잇습니다(예: naver → NAVER_EMAIL)
+PROVIDERS = {"naver": "NAVER", "gmail": "GMAIL"}
+PROVIDER_NAMES = {"naver": "네이버", "gmail": "Gmail"}
+
+
+@dataclass
+class MailItem:
+    # 받은편지함에서 읽어 온 메일 한 통
+    provider: str  # 이 메일을 받은 계정(naver 또는 gmail). 답장도 이 계정으로 보냅니다
+    uid: str
+    sender: str  # 보낸 사람 표시 이름과 주소(예: 홍길동 <a@b.com>)
+    sender_address: str  # 답장을 보낼 주소
+    subject: str
+    received_at: str  # 받은 시각(예: 2026-12-07 14:30)
+    body: str  # 본문 글
+    message_id: str  # 같은 스레드로 묶을 때 쓰는 원 메일의 Message-ID
+    references: str
+    received_ts: float = 0.0  # 두 계정 메일을 시간순으로 섞을 때 쓰는 값
+
+    @property
+    def key(self):
+        # 두 계정의 uid 가 겹칠 수 있어 계정 이름을 붙인 고유 값
+        return f"{self.provider}:{self.uid}"
+
+
+class MailClient:
+    def __init__(self, provider):
+        # provider 는 naver 또는 gmail 입니다
+        self.provider = provider.strip().lower()
+        if self.provider not in PROVIDERS:
+            raise ValueError(f"메일 계정은 naver 또는 gmail 이어야 합니다(지금 값: {self.provider})")
+        self.prefix = PROVIDERS[self.provider]
+        self.address = self._env("EMAIL")
+        self.password = self._env("APP_PASSWORD")
+        self.imap_server = self._env("IMAP_SERVER")
+        self.imap_port = int(self._env("IMAP_PORT") or 993)
+        self.smtp_server = self._env("SMTP_SERVER")
+        self.smtp_port = int(self._env("SMTP_PORT") or 465)
+        self.smtp_security = (self._env("SMTP_SECURITY") or "ssl").lower()  # ssl 또는 starttls
+
+    def _env(self, name):
+        return os.getenv(f"{self.prefix}_{name}", "").strip()
+
+    def missing_settings(self):
+        # .env 에 비어 있는 변수 이름 목록. 비어 있지 않으면 접속하지 않습니다
+        names = ["EMAIL", "APP_PASSWORD", "IMAP_SERVER", "SMTP_SERVER"]
+        return [f"{self.prefix}_{name}" for name in names if not self._env(name)]
+
+    # ---------- 받은편지함 읽기(IMAP) ----------
+
+    def fetch_recent(self, count=10):
+        # 받은편지함 최근 메일 count 통을 최신순으로 돌려줍니다
+        # 읽기 전용으로 열고 BODY.PEEK 로 가져오므로 메일함에서 읽음 처리되지 않습니다
+        with imaplib.IMAP4_SSL(self.imap_server, self.imap_port) as imap:
+            imap.login(self.address, self.password)
+            imap.select("INBOX", readonly=True)
+            _, data = imap.uid("search", None, "ALL")
+            uids = data[0].split()[-count:]
+            items = []
+            for uid in reversed(uids):
+                _, parts = imap.uid("fetch", uid, "(BODY.PEEK[])")
+                raw = next((part[1] for part in parts if isinstance(part, tuple)), None)
+                if raw:
+                    items.append(self._parse(uid.decode(), raw))
+            return items
+
+    def _parse(self, uid, raw):
+        msg = message_from_bytes(raw)
+        sender = _decode(msg.get("From", ""))
+        try:
+            received = parsedate_to_datetime(msg.get("Date")).astimezone()
+            received_at, received_ts = received.strftime("%Y-%m-%d %H:%M"), received.timestamp()
+        except (TypeError, ValueError):
+            received_at, received_ts = "", 0.0
+        return MailItem(
+            provider=self.provider,
+            uid=uid,
+            sender=sender,
+            sender_address=parseaddr(sender)[1],
+            subject=_decode(msg.get("Subject", "")),
+            received_at=received_at,
+            body=_body_text(msg),
+            message_id=_one_line(msg.get("Message-ID", "")),
+            references=_one_line(msg.get("References", "")),
+            received_ts=received_ts,
+        )
+
+    # ---------- 보내기(SMTP) ----------
+
+    def send(self, to, subject, body, in_reply_to="", references=""):
+        # 글 메일 한 통을 보냅니다. in_reply_to 를 주면 원 메일과 같은 스레드로 묶입니다
+        msg = EmailMessage()
+        msg["From"] = self.address
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid(domain=self.address.split("@")[-1] or None)
+        if in_reply_to:
+            msg["In-Reply-To"] = in_reply_to
+            msg["References"] = f"{references} {in_reply_to}".strip()
+        msg.set_content(body)
+        self._deliver(msg)
+        return msg
+
+    def reply(self, original, body):
+        # 원 메일(MailItem)의 보낸 사람에게 "Re: 제목" 으로 답장합니다
+        if original.provider != self.provider:
+            raise ValueError(
+                f"{PROVIDER_NAMES[original.provider]}로 받은 메일은 {PROVIDER_NAMES[original.provider]} 계정으로만 답장합니다"
+            )
+        subject = original.subject
+        if not subject.lower().startswith("re:"):
+            subject = "Re: " + subject
+        return self.send(
+            original.sender_address,
+            subject,
+            body,
+            in_reply_to=original.message_id,
+            references=original.references,
+        )
+
+    def _deliver(self, msg):
+        if self.smtp_security == "starttls":
+            # Gmail 방식: 587 포트로 연결한 뒤 TLS 로 암호화합니다
+            with smtplib.SMTP(self.smtp_server, self.smtp_port) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(self.address, self.password)
+                smtp.send_message(msg)
+        else:
+            # 네이버 방식: 465 포트로 처음부터 SSL 로 연결합니다
+            with smtplib.SMTP_SSL(self.smtp_server, self.smtp_port) as smtp:
+                smtp.login(self.address, self.password)
+                smtp.send_message(msg)
+
+
+def configured_providers():
+    # .env 에 계정 주소, 앱 비밀번호, 서버 주소가 모두 채워진 계정 목록(예: ["naver", "gmail"])
+    return [name for name in PROVIDERS if not MailClient(name).missing_settings()]
+
+
+def fetch_all(count=10):
+    # 채워 둔 계정마다 최근 메일 count 통을 읽어 받은 시각 최신순으로 합칩니다
+    # 한 계정이 실패해도 다른 계정 메일은 돌려줍니다. 돌려주는 값: (메일 목록, {계정: 오류})
+    items, errors = [], {}
+    for name in configured_providers():
+        try:
+            items.extend(MailClient(name).fetch_recent(count))
+        except (imaplib.IMAP4.error, OSError) as error:
+            errors[name] = error
+    items.sort(key=lambda item: item.received_ts, reverse=True)
+    return items, errors
+
+
+def reply_from(original, body):
+    # 원 메일을 받은 계정으로 답장합니다. 보낼지 말지는 부르는 쪽이 정합니다(부르지 않으면 보내지 않습니다)
+    return MailClient(original.provider).reply(original, body)
+
+
+def parse_message(provider, uid, raw):
+    # 메일 원문(bytes)을 MailItem 으로 바꿉니다. 감시 프로그램이 씁니다
+    return MailClient(provider)._parse(str(uid), raw)
+
+
+def item_from_row(row):
+    # DB 에 저장한 메일 한 줄(dict)을 답장에 쓸 MailItem 으로 바꿉니다
+    received = row.get("received_at")
+    return MailItem(
+        provider=row["provider"],
+        uid=str(row["uid"]),
+        sender=row["sender"],
+        sender_address=row["sender_address"],
+        subject=row["subject"],
+        received_at=received.astimezone().strftime("%Y-%m-%d %H:%M") if received else "",
+        body=row["body"],
+        message_id=row["message_id"],
+        references=row["references_"],
+        received_ts=received.timestamp() if received else 0.0,
+    )
+
+
+def _decode(value):
+    # =?UTF-8?B?...?= 처럼 인코딩된 머리글을 한글로 풉니다
+    try:
+        return _one_line(str(make_header(decode_header(value or ""))))
+    except (UnicodeDecodeError, LookupError):
+        return _one_line(value or "")
+
+
+def _one_line(value):
+    return " ".join(str(value).split())
+
+
+def _body_text(msg: Message):
+    # 본문 글을 꺼냅니다. 일반 글(text/plain)을 먼저 쓰고, 없으면 HTML 에서 태그를 걷어 냅니다
+    plain, html = "", ""
+    for part in msg.walk() if msg.is_multipart() else [msg]:
+        if part.get_content_maintype() == "multipart" or part.get_filename():
+            continue
+        payload = part.get_payload(decode=True)
+        if payload is None:
+            continue
+        text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        if part.get_content_type() == "text/plain" and not plain:
+            plain = text
+        elif part.get_content_type() == "text/html" and not html:
+            html = text
+    if plain.strip():
+        return plain.strip()
+    text = re.sub(r"(?is)<(script|style).*?</\1>", "", html)
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"&nbsp;", " ", text)
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()
