@@ -247,7 +247,9 @@ if st.button("임시보관함에 저장", type="primary", disabled=not has_draft
             with st.spinner("임시보관함에 저장하고 있습니다"):
                 folder = mailer.save_draft_for(mailer.item_from_row(mail), body)
         except (imaplib.IMAP4.error, IMAPClientError, OSError) as error:
-            st.error(f"임시보관함에 저장하지 못했습니다. .env 의 IMAP 설정과 앱 비밀번호를 확인합니다. ({error})")
+            # 서버가 돌려준 원문은 화면에 보이지 않고 서버 로그에만 남깁니다(AI 코드 리뷰 반영)
+            print(f"[임시보관함 저장 실패] {mail['provider']}: {type(error).__name__}: {error}", flush=True)
+            st.error("임시보관함에 저장하지 못했습니다. .env(배포에서는 Railway 변수)의 IMAP 설정과 앱 비밀번호를 확인합니다.")
         else:
             try:
                 assistant.remember_reply(mail, state.draft_direction, body)
