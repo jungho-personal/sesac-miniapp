@@ -71,6 +71,35 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.sent_replies (
 );
 -- saved_as: draft(임시보관함에 저장) 또는 sent(앱에서 바로 보냄, 예전 방식)
 ALTER TABLE {SCHEMA}.sent_replies ADD COLUMN IF NOT EXISTS saved_as text NOT NULL DEFAULT 'sent';
+
+-- 2차: 여러 폴더 수집. 폴더마다 마지막으로 처리한 메일 번호를 따로 둡니다(UID 는 폴더 안에서만 유일)
+CREATE TABLE IF NOT EXISTS {SCHEMA}.folder_sync (
+    provider    text NOT NULL,
+    folder      text NOT NULL,
+    uidvalidity bigint NOT NULL,
+    last_uid    bigint NOT NULL,
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider, folder)
+);
+-- 1차의 계정별 기록(mail_sync)은 받은편지함 기록으로 옮겨 이어서 받습니다
+INSERT INTO {SCHEMA}.folder_sync (provider, folder, uidvalidity, last_uid)
+    SELECT provider, 'INBOX', uidvalidity, last_uid FROM {SCHEMA}.mail_sync
+    ON CONFLICT (provider, folder) DO NOTHING;
+
+-- 메일이 있는 폴더, 받은/보낸 구분, 같은 메일을 가리는 값, 분류 규칙에 쓸 정보
+ALTER TABLE {SCHEMA}.mails
+    ADD COLUMN IF NOT EXISTS folder         text NOT NULL DEFAULT 'INBOX',
+    ADD COLUMN IF NOT EXISTS direction      text NOT NULL DEFAULT 'received',  -- received / sent / both
+    ADD COLUMN IF NOT EXISTS dedup_key      text,
+    ADD COLUMN IF NOT EXISTS to_addresses   jsonb,
+    ADD COLUMN IF NOT EXISTS cc_addresses   jsonb,
+    ADD COLUMN IF NOT EXISTS headers        jsonb,
+    ADD COLUMN IF NOT EXISTS attachments    jsonb,
+    ADD COLUMN IF NOT EXISTS mailbox_labels jsonb;  -- 메일함이 붙인 분류(네이버 폴더 이름, Gmail 프로모션·소셜 등)
+UPDATE {SCHEMA}.mails SET dedup_key = lower(btrim(message_id, '<> ')) WHERE dedup_key IS NULL AND message_id <> '';
+-- 같은 메일은 계정마다 한 줄만. 폴더 안 번호(UID)는 폴더를 옮기면 바뀌므로 더 이상 고유 기준으로 쓰지 않습니다
+ALTER TABLE {SCHEMA}.mails DROP CONSTRAINT IF EXISTS mails_provider_uidvalidity_uid_key;
+CREATE UNIQUE INDEX IF NOT EXISTS mails_dedup_idx ON {SCHEMA}.mails (provider, dedup_key);
 """
 
 
@@ -91,39 +120,88 @@ def _vector(values):
     return "[" + ",".join(f"{v:.7f}" for v in values) + "]"
 
 
-# ---------- 메일 동기화 상태 ----------
+# ---------- 폴더별 동기화 상태 ----------
 
 
-def get_sync(provider):
+def get_folder_sync(provider, folder):
     with connect() as conn:
-        return conn.execute(f"SELECT uidvalidity, last_uid FROM {SCHEMA}.mail_sync WHERE provider = %s", (provider,)).fetchone()
+        return conn.execute(
+            f"SELECT uidvalidity, last_uid FROM {SCHEMA}.folder_sync WHERE provider = %s AND folder = %s",
+            (provider, folder),
+        ).fetchone()
 
 
-def set_sync(provider, uidvalidity, last_uid):
+def set_folder_sync(provider, folder, uidvalidity, last_uid):
     with connect() as conn:
         conn.execute(
-            f"""INSERT INTO {SCHEMA}.mail_sync (provider, uidvalidity, last_uid) VALUES (%s, %s, %s)
-                ON CONFLICT (provider) DO UPDATE SET uidvalidity = EXCLUDED.uidvalidity,
+            f"""INSERT INTO {SCHEMA}.folder_sync (provider, folder, uidvalidity, last_uid) VALUES (%s, %s, %s, %s)
+                ON CONFLICT (provider, folder) DO UPDATE SET uidvalidity = EXCLUDED.uidvalidity,
                 last_uid = EXCLUDED.last_uid, updated_at = now()""",
-            (provider, uidvalidity, last_uid),
+            (provider, folder, uidvalidity, last_uid),
         )
 
 
 # ---------- 메일 ----------
 
 
-def save_mail(item, uidvalidity, received_at):
-    # 새 메일을 저장하고 id 를 돌려줍니다. 이미 있으면 None
+def save_mail(item, folder, direction, uidvalidity, received_at, labels=()):
+    # 메일을 저장하고 무엇을 했는지 돌려줍니다: ("new", id) / ("moved", id) / ("same", id)
+    # 같은 메일(계정 + dedup_key)이 이미 있으면 새로 저장하지 않습니다
+    #   - 다른 폴더로 옮겨졌으면 폴더 정보만 고칩니다(다시 분류하지 않음)
+    #   - 받은편지함과 보낸편지함에 모두 있으면(나에게 보낸 메일) direction 을 both 로 바꿉니다
     with connect() as conn:
-        row = conn.execute(
-            f"""INSERT INTO {SCHEMA}.mails (provider, uidvalidity, uid, message_id, references_, sender,
-                sender_address, subject, received_at, body)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (provider, uidvalidity, uid) DO NOTHING RETURNING id""",
-            (item.provider, uidvalidity, int(item.uid), item.message_id, item.references, item.sender,
-             item.sender_address, item.subject, received_at, item.body),
+        old = conn.execute(
+            f"SELECT id, folder, direction FROM {SCHEMA}.mails WHERE provider = %s AND dedup_key = %s",
+            (item.provider, item.dedup_key),
         ).fetchone()
-    return row["id"] if row else None
+        if old is None:
+            row = conn.execute(
+                f"""INSERT INTO {SCHEMA}.mails (provider, folder, direction, uidvalidity, uid, dedup_key, message_id,
+                    references_, sender, sender_address, subject, received_at, body, to_addresses, cc_addresses,
+                    headers, attachments, mailbox_labels)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (provider, dedup_key) DO NOTHING RETURNING id""",
+                (item.provider, folder, direction, uidvalidity, int(item.uid), item.dedup_key, item.message_id,
+                 item.references, item.sender, item.sender_address, item.subject, received_at, item.body,
+                 json.dumps(item.to), json.dumps(item.cc), json.dumps(item.headers, ensure_ascii=False),
+                 json.dumps(item.attachments, ensure_ascii=False), json.dumps(list(labels), ensure_ascii=False)),
+            ).fetchone()
+            return ("new", row["id"]) if row else ("same", None)  # 다른 감시가 먼저 넣었으면 same
+        new_direction = old["direction"] if old["direction"] == direction else "both"
+        # 폴더는 받은 쪽 정보를 우선합니다(보낸편지함 사본이 받은 폴더를 덮지 않게)
+        moved = direction == "received" and old["folder"] != folder
+        if moved or new_direction != old["direction"]:
+            conn.execute(
+                f"""UPDATE {SCHEMA}.mails SET direction = %s,
+                    folder = CASE WHEN %s THEN %s ELSE folder END,
+                    uidvalidity = CASE WHEN %s THEN %s ELSE uidvalidity END,
+                    uid = CASE WHEN %s THEN %s ELSE uid END,
+                    mailbox_labels = CASE WHEN %s THEN %s::jsonb ELSE mailbox_labels END
+                    WHERE id = %s""",
+                (new_direction, moved, folder, moved, uidvalidity, moved, int(item.uid),
+                 moved, json.dumps(list(labels), ensure_ascii=False), old["id"]),
+            )
+        return ("moved" if moved else "same", old["id"])
+
+
+def mails_missing_details(provider):
+    # 1차에 저장해 받는 사람·머리글·첨부 정보가 없는 메일(한 번만 채웁니다)
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT id, folder, uidvalidity, uid FROM {SCHEMA}.mails WHERE provider = %s AND headers IS NULL",
+            (provider,),
+        ).fetchall()
+
+
+def fill_details(mail_id, item, labels=()):
+    with connect() as conn:
+        conn.execute(
+            f"""UPDATE {SCHEMA}.mails SET to_addresses = %s, cc_addresses = %s, headers = %s, attachments = %s,
+                mailbox_labels = %s, dedup_key = coalesce(dedup_key, %s) WHERE id = %s""",
+            (json.dumps(item.to), json.dumps(item.cc), json.dumps(item.headers, ensure_ascii=False),
+             json.dumps(item.attachments, ensure_ascii=False), json.dumps(list(labels), ensure_ascii=False),
+             item.dedup_key, mail_id),
+        )
 
 
 def save_analysis(mail_id, result):
@@ -136,18 +214,19 @@ def save_analysis(mail_id, result):
 
 
 def unanalyzed_mails(limit=20):
-    # 분류가 아직 안 된 메일(분류 중 실패한 메일 포함)
+    # 분류가 아직 안 된 받은 메일(분류 중 실패한 메일 포함). 보낸 메일은 분류하지 않습니다
     with connect() as conn:
         return conn.execute(
-            f"SELECT * FROM {SCHEMA}.mails WHERE analyzed_at IS NULL ORDER BY received_at DESC LIMIT %s", (limit,)
+            f"""SELECT * FROM {SCHEMA}.mails WHERE analyzed_at IS NULL AND direction <> 'sent'
+                ORDER BY received_at DESC LIMIT %s""", (limit,)
         ).fetchall()
 
 
 def list_mails(limit=50, providers=None):
-    sql = f"SELECT * FROM {SCHEMA}.mails"
+    sql = f"SELECT * FROM {SCHEMA}.mails WHERE direction <> 'sent'"
     params = []
     if providers:
-        sql += " WHERE provider = ANY(%s)"
+        sql += " AND provider = ANY(%s)"
         params.append(list(providers))
     sql += " ORDER BY received_at DESC NULLS LAST, id DESC LIMIT %s"
     params.append(limit)

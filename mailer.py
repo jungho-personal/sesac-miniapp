@@ -4,15 +4,16 @@
 # .env 에 채워 둔 계정은 모두 함께 읽고(fetch_all), 답장은 그 메일을 받은 계정으로 보냅니다(reply_from).
 #   네이버로 받은 메일 → 네이버 계정으로 답장, Gmail 로 받은 메일 → Gmail 계정으로 답장
 # 접속이나 로그인에 실패하면 imaplib.IMAP4.error, smtplib.SMTPException, OSError 가 그대로 올라갑니다.
+import hashlib
 import imaplib
 import os
 import re
 import smtplib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email import message_from_bytes
 from email.header import decode_header, make_header
 from email.message import EmailMessage, Message
-from email.utils import formatdate, make_msgid, parseaddr, parsedate_to_datetime
+from email.utils import formatdate, getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 
 from imapclient import DRAFT, IMAPClient
 from imapclient.imapclient import DRAFTS
@@ -20,6 +21,9 @@ from imapclient.imapclient import DRAFTS
 # 계정 이름과 .env 변수 이름 앞부분을 잇습니다(예: naver → NAVER_EMAIL)
 PROVIDERS = {"naver": "NAVER", "gmail": "GMAIL"}
 PROVIDER_NAMES = {"naver": "네이버", "gmail": "Gmail"}
+
+# 분류 규칙에 쓸 머리글(대량 발송 표시 등). 메일마다 이 머리글만 골라 저장합니다
+RULE_HEADERS = ["In-Reply-To", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted", "X-Mailer", "Reply-To", "Return-Path"]
 
 
 @dataclass
@@ -35,6 +39,16 @@ class MailItem:
     message_id: str  # 같은 스레드로 묶을 때 쓰는 원 메일의 Message-ID
     references: str
     received_ts: float = 0.0  # 두 계정 메일을 시간순으로 섞을 때 쓰는 값
+    to: list = field(default_factory=list)  # 받는 사람 주소 목록
+    cc: list = field(default_factory=list)  # 참조 주소 목록
+    headers: dict = field(default_factory=dict)  # 분류 규칙에 쓸 머리글(RULE_HEADERS)
+    attachments: list = field(default_factory=list)  # 첨부파일 이름 목록
+
+    @property
+    def dedup_key(self):
+        # 같은 메일인지 가리는 값. Message-ID 가 있으면 그것을, 없으면 보낸 사람·날짜·제목으로 만듭니다
+        # 메일을 다른 폴더로 옮기면 폴더 안 번호(UID)는 바뀌지만 이 값은 그대로입니다
+        return dedup_key(self.message_id, self.sender, self.received_ts, self.subject)
 
     @property
     def key(self):
@@ -102,6 +116,10 @@ class MailClient:
             message_id=_one_line(msg.get("Message-ID", "")),
             references=_one_line(msg.get("References", "")),
             received_ts=received_ts,
+            to=_addresses(msg.get_all("To", [])),
+            cc=_addresses(msg.get_all("Cc", [])),
+            headers={name: _decode(msg.get(name)) for name in RULE_HEADERS if msg.get(name)},
+            attachments=_attachment_names(msg),
         )
 
     # ---------- 보내기(SMTP) ----------
@@ -215,6 +233,29 @@ def item_from_row(row):
         references=row["references_"],
         received_ts=received.timestamp() if received else 0.0,
     )
+
+
+def dedup_key(message_id, sender, received_ts, subject):
+    message_id = (message_id or "").strip().strip("<>").strip().lower()
+    if message_id:
+        return message_id
+    seed = f"{sender}|{int(received_ts or 0)}|{subject}"
+    return "nomid:" + hashlib.sha1(seed.encode("utf-8")).hexdigest()
+
+
+def _addresses(values):
+    return [address.lower() for _, address in getaddresses([_decode(v) for v in values]) if address]
+
+
+def _attachment_names(msg: Message):
+    names = []
+    for part in msg.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        filename = part.get_filename()
+        if filename or part.get_content_disposition() == "attachment":
+            names.append(_decode(filename or "(이름 없는 첨부)"))
+    return names
 
 
 def _decode(value):
