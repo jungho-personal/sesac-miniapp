@@ -109,6 +109,17 @@ ALTER TABLE {SCHEMA}.mails
     ADD COLUMN IF NOT EXISTS requested_action text,
     ADD COLUMN IF NOT EXISTS needs_detail     boolean;
 
+-- 3단계 자동 생성물: 브리핑(형식 briefing_kind), 답장 초안과 그때 쓴 방향·참고 자료.
+-- generated_at 이 비어 있으면 아직 만들지 않은 메일입니다. 실패하면 generate_tries 를 올리고 3번까지 다시 시도합니다
+ALTER TABLE {SCHEMA}.mails
+    ADD COLUMN IF NOT EXISTS briefing_kind        text,  -- detail(네 칸) / normal(5~10줄) / summary(3줄) / oneline(한 줄) / none
+    ADD COLUMN IF NOT EXISTS briefing             text,
+    ADD COLUMN IF NOT EXISTS auto_draft           text,
+    ADD COLUMN IF NOT EXISTS auto_draft_direction text,
+    ADD COLUMN IF NOT EXISTS auto_draft_sources   jsonb,
+    ADD COLUMN IF NOT EXISTS generated_at         timestamptz,
+    ADD COLUMN IF NOT EXISTS generate_tries       int NOT NULL DEFAULT 0;
+
 -- 중요 발신자(주소 또는 @도메인). 대시보드에서 추가·삭제합니다. 저장소에는 올리지 않고 DB 에만 둡니다
 CREATE TABLE IF NOT EXISTS {SCHEMA}.important_senders (
     pattern    text PRIMARY KEY,
@@ -225,11 +236,40 @@ def save_analysis(mail_id, result):
         conn.execute(
             f"""UPDATE {SCHEMA}.mails SET category = %s, priority = %s, reason = %s, summary = %s,
                 classified_by = %s, rule_hits = %s, deadline = %s, requested_action = %s, needs_detail = %s,
-                analyzed_at = now() WHERE id = %s""",
+                analyzed_at = now(), generated_at = NULL, generate_tries = 0 WHERE id = %s""",
             (result["분류"], result["우선순위"], result["근거"], json.dumps(result["요약"], ensure_ascii=False),
              result.get("판단"), json.dumps(result.get("규칙", []), ensure_ascii=False), result.get("기한"),
              result.get("요구 행동", ""), result.get("설명 필요", False), mail_id),
+        )  # 분류가 바뀌면 브리핑·초안도 새 분류에 맞춰 다시 만듭니다(generated_at 을 비움)
+
+
+GENERATE_MAX_TRIES = 3
+
+
+def ungenerated_mails(limit=10):
+    # 분류는 끝났지만 브리핑·초안을 아직 만들지 않은 받은 메일(실패는 3번까지 다시 시도)
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT * FROM {SCHEMA}.mails WHERE analyzed_at IS NOT NULL AND generated_at IS NULL
+                AND direction <> 'sent' AND generate_tries < %s ORDER BY received_at DESC LIMIT %s""",
+            (GENERATE_MAX_TRIES, limit),
+        ).fetchall()
+
+
+def save_generated(mail_id, result):
+    # assistant.generate 결과를 저장합니다
+    with connect() as conn:
+        conn.execute(
+            f"""UPDATE {SCHEMA}.mails SET briefing_kind = %s, briefing = %s, auto_draft = %s,
+                auto_draft_direction = %s, auto_draft_sources = %s, generated_at = now() WHERE id = %s""",
+            (result["형식"], result["브리핑"], result["초안"], result["초안 방향"],
+             json.dumps(result["자료"], ensure_ascii=False), mail_id),
         )
+
+
+def mark_generate_failed(mail_id):
+    with connect() as conn:
+        conn.execute(f"UPDATE {SCHEMA}.mails SET generate_tries = generate_tries + 1 WHERE id = %s", (mail_id,))
 
 
 # ---------- 중요 발신자 ----------

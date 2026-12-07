@@ -207,6 +207,16 @@ picked = st.selectbox(
     placeholder="메일을 고릅니다",
     on_change=clear_draft,
 )
+if picked is not None:
+    chosen = mails_by_id[picked]
+    if chosen.get("briefing"):
+        with st.expander("브리핑(감시 프로그램이 자동으로 만듦)", expanded=True):
+            st.text(chosen["briefing"])
+    if chosen.get("auto_draft") and st.button("자동 초안 불러오기"):
+        clear_draft()
+        state.draft, state.draft_for, state.draft_direction = chosen["auto_draft"], picked, chosen["auto_draft_direction"]
+        state.draft_sources, state.draft_examples = chosen["auto_draft_sources"] or [], 0
+
 direction = st.text_input("답장 방향 한 줄", placeholder="예: 12월 9일까지 견적서를 보내겠다고 회신", on_change=clear_draft)
 
 if st.button("답장 초안 만들기"):

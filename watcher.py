@@ -1,4 +1,4 @@
-# 감시 프로그램: 네이버·Gmail 의 여러 폴더를 지켜보다가 새 메일만 내려받아 DB 에 저장하고 Solar 로 분류합니다.
+# 감시 프로그램: 네이버·Gmail 의 여러 폴더를 지켜보다가 새 메일만 내려받아 DB 에 저장하고, 분류한 뒤 브리핑·답장 초안까지 만듭니다.
 # 실행: uv run python watcher.py          (Railway 에서는 worker 서비스, APP_ROLE=worker)
 #       uv run python watcher.py --once   (모든 폴더를 한 번만 확인하고 끝냅니다. 시험용)
 # - 감시 폴더는 WATCH_FOLDERS 에 있습니다. 스팸, 휴지통, 임시보관함, 내게쓴메일함, Gmail 전체보관함은 받지 않습니다
@@ -153,6 +153,21 @@ def analyze_pending():
                 db.save_analysis(mail["id"], assistant.classify(mail))
             except Exception as error:  # noqa: BLE001 - 한 통이 실패해도 나머지는 계속합니다
                 log(mail["provider"], f"분류 실패(다음에 다시 시도): {mail['subject']} / {type(error).__name__}")
+        generate_pending()
+
+
+def generate_pending():
+    # 분류가 끝난 메일의 브리핑과 답장 초안을 만듭니다. 실패하면 다음 확인 때 다시 시도합니다(3번까지)
+    for mail in db.ungenerated_mails():
+        try:
+            result = assistant.generate(mail)
+            db.save_generated(mail["id"], result)
+            if result["형식"] != "none":
+                made = "브리핑" + (" + 답장 초안" if result["초안"] else "")
+                log(mail["provider"], f"{made} 만듦({mail['category']}, {result['형식']}): {mail['subject']}")
+        except Exception as error:  # noqa: BLE001 - 한 통이 실패해도 나머지는 계속합니다
+            db.mark_generate_failed(mail["id"])
+            log(mail["provider"], f"브리핑·초안 실패(다시 시도): {mail['subject']} / {type(error).__name__}: {error}")
 
 
 def run_cycle(client, provider, folders):
