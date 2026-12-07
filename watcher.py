@@ -22,6 +22,7 @@ load_dotenv(".env")  # 내 컴퓨터에서는 .env, Railway 에서는 서비스 
 
 import assistant  # noqa: E402
 import db  # noqa: E402
+import discord_bot  # noqa: E402
 import mailer  # noqa: E402
 
 SENT_FOLDER = "<보낸편지함>"  # 실제 이름은 서버가 알려 주는 \Sent 폴더로 바꿔 씁니다
@@ -240,6 +241,10 @@ def main():
     for provider in providers:
         threading.Thread(target=watch, args=(provider, stop), name=provider, daemon=True).start()
     print(f"감시 시작: {', '.join(providers)} (끝내려면 Ctrl+C)", flush=True)
+    if discord_bot.settings()[0]:
+        discord_bot.run()  # Discord 봇 설정이 있으면 이 자리에서 봇을 돌립니다(끝날 때까지 여기서 기다림)
+        stop.set()
+        return
     try:
         while not stop.wait(1):
             pass

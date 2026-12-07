@@ -120,6 +120,36 @@ ALTER TABLE {SCHEMA}.mails
     ADD COLUMN IF NOT EXISTS generated_at         timestamptz,
     ADD COLUMN IF NOT EXISTS generate_tries       int NOT NULL DEFAULT 0;
 
+-- 4단계 Discord: 알림 상태(sent 보냄 / none 알림 대상 아님 / old 봇을 켜기 전 메일), 대화로 고친 지금 초안
+-- notify_status 칸을 처음 만들 때 이미 있던 메일은 old 로 표시해 예전 메일 알림이 한꺼번에 오지 않게 합니다
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = '{SCHEMA}'
+                   AND table_name = 'mails' AND column_name = 'notify_status') THEN
+        ALTER TABLE {SCHEMA}.mails ADD COLUMN notify_status text;
+        UPDATE {SCHEMA}.mails SET notify_status = 'old';
+    END IF;
+END $$;
+ALTER TABLE {SCHEMA}.mails
+    ADD COLUMN IF NOT EXISTS notified_at   timestamptz,
+    ADD COLUMN IF NOT EXISTS working_draft text;  -- Discord 대화로 고친 초안. 없으면 auto_draft 가 지금 초안
+
+-- 봇이 보낸 Discord 메시지가 어느 메일 이야기인지(그 메시지에 답장하면 그 메일로 대화합니다)
+CREATE TABLE IF NOT EXISTS {SCHEMA}.discord_messages (
+    message_id bigint PRIMARY KEY,
+    mail_id    bigint NOT NULL REFERENCES {SCHEMA}.mails (id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Discord 에서 한 일(초안 수정, 임시보관함 저장, 분류 정정, 질문). 이력 화면에 보여 줍니다
+CREATE TABLE IF NOT EXISTS {SCHEMA}.discord_log (
+    id          bigserial PRIMARY KEY,
+    mail_id     bigint REFERENCES {SCHEMA}.mails (id) ON DELETE CASCADE,
+    action      text NOT NULL,  -- draft_edit / save / reclassify / answer
+    user_text   text NOT NULL DEFAULT '',
+    before_text text NOT NULL DEFAULT '',
+    after_text  text NOT NULL DEFAULT '',
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
 -- 중요 발신자(주소 또는 @도메인). 대시보드에서 추가·삭제합니다. 저장소에는 올리지 않고 DB 에만 둡니다
 CREATE TABLE IF NOT EXISTS {SCHEMA}.important_senders (
     pattern    text PRIMARY KEY,
@@ -396,3 +426,85 @@ def search_sent_replies(query_vector, limit=2, max_distance=0.6):
             (_vector(query_vector), limit),
         ).fetchall()
     return [row for row in rows if row["distance"] <= max_distance]
+
+
+# ---------- Discord ----------
+
+
+def get_mail(mail_id):
+    with connect() as conn:
+        return conn.execute(f"SELECT * FROM {SCHEMA}.mails WHERE id = %s", (mail_id,)).fetchone()
+
+
+def pending_notifications(limit=10):
+    # 알림을 보낼지 아직 정하지 않은 받은 메일. 브리핑·초안을 만든 뒤(또는 3번 실패한 뒤)에만 보냅니다
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT * FROM {SCHEMA}.mails WHERE notify_status IS NULL AND direction <> 'sent'
+                AND analyzed_at IS NOT NULL AND (generated_at IS NOT NULL OR generate_tries >= %s)
+                ORDER BY received_at LIMIT %s""",
+            (GENERATE_MAX_TRIES, limit),
+        ).fetchall()
+
+
+def set_notify(mail_id, status):
+    with connect() as conn:
+        conn.execute(
+            f"UPDATE {SCHEMA}.mails SET notify_status = %s, notified_at = CASE WHEN %s = 'sent' THEN now() END WHERE id = %s",
+            (status, status, mail_id),
+        )
+
+
+def remember_discord_message(message_id, mail_id):
+    with connect() as conn:
+        conn.execute(
+            f"INSERT INTO {SCHEMA}.discord_messages (message_id, mail_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (message_id, mail_id),
+        )
+
+
+def mail_for_discord_message(message_id):
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT mail_id FROM {SCHEMA}.discord_messages WHERE message_id = %s", (message_id,)
+        ).fetchone()
+    return row["mail_id"] if row else None
+
+
+def last_discord_mail():
+    # 봇이 가장 최근에 이야기한 메일(답장 없이 그냥 말을 걸면 이 메일로 대화합니다)
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT mail_id FROM {SCHEMA}.discord_messages ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    return row["mail_id"] if row else None
+
+
+def set_working_draft(mail_id, text):
+    with connect() as conn:
+        conn.execute(f"UPDATE {SCHEMA}.mails SET working_draft = %s WHERE id = %s", (text, mail_id))
+
+
+def correct_category(mail_id, category, priority, why):
+    # 사용자가 Discord 에서 분류를 고친 것. 판단 주체를 user 로 남깁니다. 브리핑·초안은 봇이 바로 다시 만듭니다
+    with connect() as conn:
+        conn.execute(
+            f"""UPDATE {SCHEMA}.mails SET category = %s, priority = %s, classified_by = 'user',
+                rule_hits = coalesce(rule_hits, '[]'::jsonb) || %s::jsonb, working_draft = NULL WHERE id = %s""",
+            (category, priority, json.dumps(why, ensure_ascii=False), mail_id),
+        )
+
+
+def log_discord(mail_id, action, user_text="", before_text="", after_text=""):
+    with connect() as conn:
+        conn.execute(
+            f"""INSERT INTO {SCHEMA}.discord_log (mail_id, action, user_text, before_text, after_text)
+                VALUES (%s, %s, %s, %s, %s)""",
+            (mail_id, action, user_text, before_text or "", after_text or ""),
+        )
+
+
+def reset_generated(mail_id):
+    # 브리핑·초안을 감시 프로그램이 다시 만들게 합니다(봇이 다시 만들다 실패했을 때)
+    with connect() as conn:
+        conn.execute(f"UPDATE {SCHEMA}.mails SET generated_at = NULL, generate_tries = 0 WHERE id = %s", (mail_id,))

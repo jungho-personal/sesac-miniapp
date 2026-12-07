@@ -3,6 +3,7 @@
 # 분류 전체 흐름(규칙 먼저, LLM 은 필요할 때만, 우선순위 점수)은 classifier.py 에 있습니다.
 # 분류가 끝난 메일의 브리핑과 자동 답장 초안은 generate 가 만듭니다(감시 프로그램이 자동으로 부름).
 import json
+import re
 from datetime import timedelta, timezone
 
 import db
@@ -40,8 +41,12 @@ BRIEF_PROMPT = (
     "너는 메일함을 열기 전에 사용자에게 메일 한 통을 브리핑하는 비서다. JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
     "공통 규칙: 메일에 없는 금액, 날짜, 이름, 수량은 쓰지 않는다. 첨부파일은 이름만 알 수 있으므로 내용을 추측하지 않는다. "
     "사용자를 '나'로 보고, 반말 대신 '~함', '~필요' 같은 짧은 메모체로 쓴다. "
-    "보낸 사람 메일 주소, 받은 시각, 제목, 분류 이름은 알림에 따로 나오므로 다시 쓰지 않는다.\n"
+    "보낸 사람 메일 주소, 받은 시각, 제목, 분류 이름은 알림에 따로 나오므로 다시 쓰지 않는다. "
+    "보낸 사람은 본문·서명에 있는 이름이나 회사로만 쓰고, 알 수 없으면 '상대'라고 쓴다.\n"
 )
+# 일정·요청 메일이라도 본문이 답을 달라고 하면 초안을 만듭니다(LLM 이 '답장 필요'를 놓치는 경우 대비)
+EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+REPLY_WORDS = re.compile(r"회신|답장|답변|알려\s*주|연락\s*주|확인\s*부탁|reply|let me know", re.IGNORECASE)
 BRIEF_FORMATS = {
     # 형식마다 Solar 에 주는 지시. 바꿀 자리: 줄 수와 칸 이름
     "detail": (
@@ -66,6 +71,20 @@ DETAIL_SECTIONS = [("발신자", "발신자가 누구인지"), ("내용", "어�
 AUTO_DIRECTION = (
     "상대 요청에 맞춰 회신한다. 상대가 바라는 것: {action}. "
     "내가 정하지 않은 금액, 날짜, 수량, 수락 여부는 지어내지 말고 [확인 필요]로 비워 둔다"
+)
+CHAT_PROMPT = (
+    "너는 Discord 에서 사용자와 메일 한 통을 두고 대화하는 비서다. 원 메일, 브리핑, 지금 답장 초안, 사용자의 말을 받아 "
+    "JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
+    '형식: {"행동": "초안 수정" 또는 "저장" 또는 "분류 변경" 또는 "답변", "초안": "고친 답장 본문 전체", '
+    '"분류": "바꿀 분류", "답": "사용자에게 할 말 한두 문장"}\n'
+    "- 초안 수정: 사용자가 초안의 말투, 내용, 길이를 바꾸라고 하거나, 초안이 없는데 답장을 써 달라고 하면. "
+    "고치거나 새로 쓴 본문 전체를 '초안'에 쓴다\n"
+    "- 저장: 사용자가 지금 초안을 임시보관함에 저장(또는 '이대로 넣어 줘')하라고 하면. 초안은 빈 글로 둔다\n"
+    "- 분류 변경: 사용자가 이 메일의 분류가 틀렸다고 하면. '분류'에 회신 필요, 일정·요청, 참고·공유, 알림·결제, "
+    "광고·프로모션, SNS·커뮤니티 중 하나를 쓴다\n"
+    "- 답변: 메일 내용에 대한 질문이거나 위 셋이 아니면. '답'에 대답을 쓴다\n"
+    "초안을 고칠 때도 금액, 날짜, 이름은 원 메일과 사용자의 말에 있는 것만 쓰고, 정하지 않은 값은 [확인 필요]로 둔다. "
+    "존댓말로 쓰고, 서명에 이름을 지어 넣지 않는다."
 )
 MODEL = "solar-mini-4-5"
 TEMPERATURE = 0.3  # 낮을수록 같은 입력에 비슷한 답이 나옵니다
@@ -176,6 +195,9 @@ def brief_mail(mail, kind):
         if not lines:
             raise ValueError("브리핑이 비어 있습니다")
         briefing = "\n".join(lines)
+    # 프롬프트로 막아도 메일 주소를 적는 경우가 있어, 보낸 사람 이름(없으면 '상대')으로 바꿉니다
+    name = mail.get("sender") if mail.get("sender") and "@" not in mail["sender"] else "상대"
+    briefing = EMAIL_ADDRESS.sub(name, briefing)
     return briefing, data.get("답장 필요") is True
 
 
@@ -191,11 +213,41 @@ def generate(mail):
         result["브리핑"] = "\n".join(mail["summary"][:3])
         return result
     result["브리핑"], reply_needed = brief_mail(mail, kind)
-    if mail["category"] == "회신 필요" or (mail["category"] == "일정·요청" and reply_needed):
-        direction = AUTO_DIRECTION.format(action=mail.get("requested_action") or "메일 본문 참고")
-        draft = draft_reply(mail, direction)
-        result.update({"초안": draft["초안"], "초안 방향": direction, "자료": draft["자료"]})
+    asks_reply = reply_needed or bool(REPLY_WORDS.search(mail.get("body") or ""))
+    if mail["category"] == "회신 필요" or (mail["category"] == "일정·요청" and asks_reply):
+        result.update(auto_draft(mail))
     return result
+
+
+def auto_draft(mail):
+    # 사용자가 방향을 주지 않은 자동 답장 초안 → {"초안", "초안 방향", "자료"}
+    direction = AUTO_DIRECTION.format(action=mail.get("requested_action") or "메일 본문 참고")
+    draft = draft_reply(mail, direction)
+    return {"초안": draft["초안"], "초안 방향": direction, "자료": draft["자료"]}
+
+
+def current_draft(mail):
+    return mail.get("working_draft") or mail.get("auto_draft") or ""
+
+
+def chat_about_mail(mail, text):
+    # Discord 에서 사용자가 한 말 → {"행동", "초안", "분류", "답"}. 무엇을 할지는 discord_bot.py 가 정합니다
+    import classifier
+
+    parts = [f"[원 메일]\n{mail_text(mail)}", f"[분류] {mail.get('category')}",
+             f"[브리핑]\n{mail.get('briefing') or '없음'}", f"[지금 답장 초안]\n{current_draft(mail) or '없음'}",
+             f"[사용자의 말]\n{text}"]
+    data = ask_json(CHAT_PROMPT, "\n\n".join(parts), f"Discord 대화: {mail['subject']}")
+    action = data.get("행동")
+    if action not in ("초안 수정", "저장", "분류 변경", "답변"):
+        action = "답변"
+    category = data.get("분류")
+    if action == "분류 변경" and category not in classifier.CATEGORIES:
+        action = "답변"
+    draft = str(data.get("초안") or "").strip()
+    if action == "초안 수정" and not draft:
+        action = "답변"
+    return {"행동": action, "초안": draft, "분류": category, "답": str(data.get("답") or "").strip()}
 
 
 def search_text(mail, direction):
