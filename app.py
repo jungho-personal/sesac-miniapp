@@ -2,15 +2,16 @@
 # 실행: uv run streamlit run app.py
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 # InboxPilot 화면: 감시 프로그램(watcher.py)이 DB 에 저장한 메일 목록을 보여 주고,
-# 참고 자료를 찾아 답장 초안을 쓴 뒤, 확인을 거쳐 그 메일을 받은 계정으로 답장합니다.
+# 참고 자료를 찾아 답장 초안을 쓴 뒤, 그 메일을 받은 계정의 임시보관함에 저장합니다(발송은 사람이 직접).
 import hmac
 import imaplib
 import os
-import smtplib
+import time
 
 import psycopg
 import requests
 import streamlit as st
+from imapclient.exceptions import IMAPClientError
 from dotenv import load_dotenv
 
 import assistant
@@ -73,6 +74,16 @@ def run_feature(feature, *inputs):
     return None
 
 
+LOGIN_MAX_FAILS = 5  # 이 횟수만큼 틀리면
+LOGIN_LOCK_SECONDS = 600  # 이 시간(초) 동안 모든 접속의 로그인을 막습니다(4자리 비밀번호를 하나씩 대입해 보는 것을 막음)
+
+
+@st.cache_resource(show_spinner=False)
+def login_guard():
+    # 모든 접속이 같이 쓰는 틀린 횟수 기록(앱이 다시 켜지면 초기화됩니다)
+    return {"fails": 0, "locked_until": 0.0}
+
+
 def login():
     # .env 의 LOGIN_PASSWORD(숫자 4자리)를 맞게 넣어야 화면이 열립니다
     expected = os.getenv("LOGIN_PASSWORD", "")
@@ -81,12 +92,22 @@ def login():
         st.stop()
     if st.session_state.get("logged_in"):
         return
+    guard = login_guard()
+    wait = int(guard["locked_until"] - time.time())
+    if wait > 0:
+        st.error(f"비밀번호를 여러 번 틀려 로그인을 잠시 막았습니다. {wait // 60 + 1}분 뒤 다시 시도합니다.")
+        st.stop()
     with st.form("login"):
         password = st.text_input("비밀번호 4자리", type="password", max_chars=4)
         if st.form_submit_button("들어가기", type="primary"):
             if hmac.compare_digest(password, expected):
+                guard["fails"] = 0
                 st.session_state.logged_in = True
                 st.rerun()
+            guard["fails"] += 1
+            if guard["fails"] >= LOGIN_MAX_FAILS:
+                guard["fails"], guard["locked_until"] = 0, time.time() + LOGIN_LOCK_SECONDS
+                print("[로그인] 비밀번호를 여러 번 틀려 로그인을 막았습니다", flush=True)
             st.error("비밀번호가 맞지 않습니다.")
     st.stop()
 
@@ -116,7 +137,7 @@ def mail_label(mail):
 
 def clear_draft():
     for name in ("draft", "draft_for", "draft_direction", "draft_sources", "draft_examples",
-                 "confirm_send", "draft_box", "retry_direction"):
+                 "draft_box", "retry_direction"):
         st.session_state.pop(name, None)
 
 
@@ -127,7 +148,7 @@ state = st.session_state
 st.set_page_config(page_title="InboxPilot", layout="wide")
 st.title("InboxPilot")
 login()
-st.write("네이버·Gmail 에 새 메일이 오면 감시 프로그램이 분류해 저장합니다. 메일을 골라 답장 방향을 적으면 참고 자료를 찾아 답장 초안을 써 줍니다.")
+st.write("네이버·Gmail 에 새 메일이 오면 감시 프로그램이 분류해 저장합니다. 메일을 골라 답장 방향을 적으면 참고 자료를 찾아 답장 초안을 써서 임시보관함에 넣어 둡니다. 보내기는 메일함에서 직접 합니다.")
 if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 try:
@@ -175,7 +196,7 @@ if pending and st.button(f"분류 안 된 메일 {len(pending)}통 지금 분류
             break
     st.rerun()
 
-# ---------- 기능 2: 답장 초안과 보내기 ----------
+# ---------- 기능 2: 답장 초안과 임시보관함 저장 ----------
 st.subheader("답장")
 mails_by_id = {row["id"]: row for row in visible}
 picked = st.selectbox(
@@ -210,35 +231,31 @@ if has_draft:
     mail = mails_by_id[picked]
     account = mailer.PROVIDER_NAMES[mail["provider"]]
     subject = mail["subject"] if mail["subject"].lower().startswith("re:") else "Re: " + mail["subject"]
-    st.caption(f"보내는 계정: {account} · 받는 사람: {mail['sender_address']} · 제목: {subject}")
+    st.caption(f"저장할 계정: {account} 임시보관함 · 받는 사람: {mail['sender_address']} · 제목: {subject}")
     st.caption(f"참고한 자료: {', '.join(state.draft_sources) or '없음'} · 참고한 예전 답장: {state.draft_examples}통")
     st.text_area("답장 초안(고칠 수 있습니다)", value=state.draft, key="draft_box", height=200)
 
-if st.button("보내기", disabled=not has_draft):
-    state.confirm_send = True
-
-if has_draft and state.get("confirm_send"):
+# 앱은 메일을 보내지 않습니다. 받은 계정의 임시보관함에 저장만 하고, 발송은 사람이 메일함에서 직접 합니다
+if st.button("임시보관함에 저장", type="primary", disabled=not has_draft):
     mail = mails_by_id[picked]
     account = mailer.PROVIDER_NAMES[mail["provider"]]
-    st.warning(f"{account} 계정으로 {mail['sender_address']} 에게 이 답장을 보냅니다. 보낸 메일은 되돌릴 수 없습니다.")
-    left, right = st.columns(2)
-    if left.button("확인하고 보내기", type="primary"):
-        body = state.get("draft_box", state.draft).strip()
-        if not body:
-            st.info("초안이 비어 있어 보내지 않았습니다.")
+    body = state.get("draft_box", state.draft).strip()
+    if not body:
+        st.info("초안이 비어 있어 저장하지 않았습니다.")
+    else:
+        try:
+            with st.spinner("임시보관함에 저장하고 있습니다"):
+                folder = mailer.save_draft_for(mailer.item_from_row(mail), body)
+        except (imaplib.IMAP4.error, IMAPClientError, OSError) as error:
+            st.error(f"임시보관함에 저장하지 못했습니다. .env 의 IMAP 설정과 앱 비밀번호를 확인합니다. ({error})")
         else:
             try:
-                with st.spinner("보내고 있습니다"):
-                    mailer.reply_from(mailer.item_from_row(mail), body)
-            except (smtplib.SMTPException, imaplib.IMAP4.error, OSError) as error:
-                st.error(f"보내지 못했습니다. .env 의 SMTP 설정과 앱 비밀번호를 확인합니다. ({error})")
-            else:
-                try:
-                    assistant.remember_reply(mail, state.draft_direction, body)
-                except psycopg.Error:
-                    st.warning("답장은 보냈지만 DB 에 기록하지 못했습니다.")
-                st.success(f"{account} 계정으로 답장을 보냈습니다.")
-                clear_draft()
-    if right.button("취소"):
-        state.confirm_send = False
-        st.rerun()
+                assistant.remember_reply(mail, state.draft_direction, body)
+            except psycopg.Error:
+                st.warning("임시보관함에는 저장했지만 DB 에 기록하지 못했습니다.")
+            clear_draft()
+            state.flash = f"{account} 임시보관함({folder})에 저장했습니다. 메일함에서 확인하고 직접 보내 주세요."
+            st.rerun()
+
+if state.get("flash"):
+    st.success(state.pop("flash"))

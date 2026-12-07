@@ -1,4 +1,5 @@
-# 메일 계정(네이버, Gmail)에 IMAP 으로 접속해 받은편지함을 읽고, SMTP 로 답장을 보내는 클래스입니다.
+# 메일 계정(네이버, Gmail)에 IMAP 으로 접속해 받은편지함을 읽고, 답장을 임시보관함에 저장하거나 SMTP 로 보내는 클래스입니다.
+# 앱은 답장을 직접 보내지 않고 임시보관함에만 저장합니다(save_draft_for). 발송은 사람이 메일함에서 직접 합니다.
 # 계정 주소, 앱 비밀번호, 서버 주소와 포트는 모두 .env 에서 읽습니다. 변수 이름은 .env.example 에 있습니다.
 # .env 에 채워 둔 계정은 모두 함께 읽고(fetch_all), 답장은 그 메일을 받은 계정으로 보냅니다(reply_from).
 #   네이버로 받은 메일 → 네이버 계정으로 답장, Gmail 로 받은 메일 → Gmail 계정으로 답장
@@ -12,6 +13,9 @@ from email import message_from_bytes
 from email.header import decode_header, make_header
 from email.message import EmailMessage, Message
 from email.utils import formatdate, make_msgid, parseaddr, parsedate_to_datetime
+
+from imapclient import DRAFT, IMAPClient
+from imapclient.imapclient import DRAFTS
 
 # 계정 이름과 .env 변수 이름 앞부분을 잇습니다(예: naver → NAVER_EMAIL)
 PROVIDERS = {"naver": "NAVER", "gmail": "GMAIL"}
@@ -104,6 +108,11 @@ class MailClient:
 
     def send(self, to, subject, body, in_reply_to="", references=""):
         # 글 메일 한 통을 보냅니다. in_reply_to 를 주면 원 메일과 같은 스레드로 묶입니다
+        msg = self._message(to, subject, body, in_reply_to, references)
+        self._deliver(msg)
+        return msg
+
+    def _message(self, to, subject, body, in_reply_to="", references=""):
         msg = EmailMessage()
         msg["From"] = self.address
         msg["To"] = to
@@ -114,11 +123,10 @@ class MailClient:
             msg["In-Reply-To"] = in_reply_to
             msg["References"] = f"{references} {in_reply_to}".strip()
         msg.set_content(body)
-        self._deliver(msg)
         return msg
 
-    def reply(self, original, body):
-        # 원 메일(MailItem)의 보낸 사람에게 "Re: 제목" 으로 답장합니다
+    def reply_message(self, original, body):
+        # 원 메일(MailItem)의 보낸 사람에게 가는 "Re: 제목" 답장 메일을 만듭니다(같은 스레드로 묶이는 머리글 포함)
         if original.provider != self.provider:
             raise ValueError(
                 f"{PROVIDER_NAMES[original.provider]}로 받은 메일은 {PROVIDER_NAMES[original.provider]} 계정으로만 답장합니다"
@@ -126,13 +134,22 @@ class MailClient:
         subject = original.subject
         if not subject.lower().startswith("re:"):
             subject = "Re: " + subject
-        return self.send(
-            original.sender_address,
-            subject,
-            body,
-            in_reply_to=original.message_id,
-            references=original.references,
-        )
+        return self._message(original.sender_address, subject, body, original.message_id, original.references)
+
+    def reply(self, original, body):
+        # 답장을 SMTP 로 바로 보냅니다(앱 화면에서는 쓰지 않습니다)
+        msg = self.reply_message(original, body)
+        self._deliver(msg)
+        return msg
+
+    def save_draft(self, original, body):
+        # 답장을 이 계정의 임시보관함에 저장하고 폴더 이름을 돌려줍니다. 메일은 보내지 않습니다
+        msg = self.reply_message(original, body)
+        with IMAPClient(self.imap_server, port=self.imap_port, ssl=True, timeout=60) as client:
+            client.login(self.address, self.password)
+            folder = client.find_special_folder(DRAFTS) or self._env("DRAFTS_FOLDER") or "Drafts"
+            client.append(folder, msg.as_bytes(), flags=[DRAFT])
+        return folder
 
     def _deliver(self, msg):
         if self.smtp_security == "starttls":
@@ -169,8 +186,13 @@ def fetch_all(count=10):
 
 
 def reply_from(original, body):
-    # 원 메일을 받은 계정으로 답장합니다. 보낼지 말지는 부르는 쪽이 정합니다(부르지 않으면 보내지 않습니다)
+    # 원 메일을 받은 계정으로 답장을 바로 보냅니다(앱 화면에서는 쓰지 않습니다)
     return MailClient(original.provider).reply(original, body)
+
+
+def save_draft_for(original, body):
+    # 원 메일을 받은 계정의 임시보관함에 답장 초안을 저장합니다. 보내는 것은 사람이 메일함에서 직접 합니다
+    return MailClient(original.provider).save_draft(original, body)
 
 
 def parse_message(provider, uid, raw):

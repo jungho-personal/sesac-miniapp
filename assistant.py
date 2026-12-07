@@ -94,7 +94,7 @@ def draft_reply(mail, direction):
 
 
 def remember_reply(mail, direction, body):
-    # 보낸 답장을 다음 답장의 예시로 쓰도록 저장합니다. 임베딩이 실패해도 답장은 저장합니다
+    # 임시보관함에 저장한 답장을 다음 답장의 예시로 쓰도록 DB 에 남깁니다. 임베딩이 실패해도 답장은 저장합니다
     try:
         vector = embed([search_text(mail, direction)], kind="passage")[0]
     except Exception as error:  # noqa: BLE001 - 예시 저장 실패가 발송을 막지 않게 합니다

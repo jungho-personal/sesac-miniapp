@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.knowledge (
     UNIQUE (source, chunk_index)
 );
 
--- 내가 보낸 답장. 비슷한 메일에 답할 때 예시로 씁니다
+-- 내가 쓴 답장(임시보관함에 저장한 초안 포함). 비슷한 메일에 답할 때 예시로 씁니다
 CREATE TABLE IF NOT EXISTS {SCHEMA}.sent_replies (
     id         bigserial PRIMARY KEY,
     mail_id    bigint REFERENCES {SCHEMA}.mails (id) ON DELETE SET NULL,
@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.sent_replies (
     embedding  vector({EMBED_DIM}),
     sent_at    timestamptz NOT NULL DEFAULT now()
 );
+-- saved_as: draft(임시보관함에 저장) 또는 sent(앱에서 바로 보냄, 예전 방식)
+ALTER TABLE {SCHEMA}.sent_replies ADD COLUMN IF NOT EXISTS saved_as text NOT NULL DEFAULT 'sent';
 """
 
 
@@ -199,12 +201,12 @@ def search_knowledge(query_vector, limit=4, max_distance=0.75):
 # ---------- 보낸 답장 ----------
 
 
-def save_sent_reply(mail_id, provider, to_address, subject, direction, body, vector):
+def save_sent_reply(mail_id, provider, to_address, subject, direction, body, vector, saved_as="draft"):
     with connect() as conn:
         conn.execute(
-            f"""INSERT INTO {SCHEMA}.sent_replies (mail_id, provider, to_address, subject, direction, body, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::vector)""",
-            (mail_id, provider, to_address, subject, direction, body, _vector(vector) if vector else None),
+            f"""INSERT INTO {SCHEMA}.sent_replies (mail_id, provider, to_address, subject, direction, body, embedding, saved_as)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s)""",
+            (mail_id, provider, to_address, subject, direction, body, _vector(vector) if vector else None, saved_as),
         )
 
 
