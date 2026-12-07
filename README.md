@@ -78,3 +78,4 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 
 | 날짜 | 받은 요청 | 바꾼 파일 | 바꾼 내용 |
 |---|---|---|---|
+| 2026-12-07 | Codex 대신 Claude 로 수업을 따라가도록 AGENTS.md 를 Claude 도 참조하게 해 달라 | CLAUDE.md(새 파일), README.md | CLAUDE.md 에서 @AGENTS.md 로 규칙을 불러오고, "Codex" 안내가 Claude 에도 적용된다고 적음 |
