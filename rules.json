@@ -1,0 +1,60 @@
+{
+  "_설명": "메일 분류 규칙. classifier.py 가 읽습니다. 값만 고치면 다음 메일부터 반영됩니다(감시 프로그램 재시작 불필요). 낱말은 대소문자를 가리지 않습니다. 실명·연락처는 넣지 않습니다(중요 발신자는 대시보드에서 DB 에 넣습니다).",
+
+  "label_categories": {
+    "_설명": "메일함이 붙인 표시 → 분류. 네이버는 자동 분류 폴더 이름, Gmail 은 받은편지함 탭 분류입니다",
+    "naver:청구·결제": "알림·결제",
+    "naver:SNS": "SNS·커뮤니티",
+    "naver:카페": "SNS·커뮤니티",
+    "naver:프로모션": "광고·프로모션",
+    "gmail:promotions": "광고·프로모션",
+    "gmail:social": "SNS·커뮤니티",
+    "gmail:forums": "SNS·커뮤니티"
+  },
+
+  "ad_subject_prefixes": ["(광고)", "[광고]", "(AD)", "[AD]"],
+
+  "automated_sender_patterns": [
+    "noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply",
+    "notification", "notifications", "notice", "alert", "alerts", "mailer", "mailer-daemon",
+    "newsletter", "news", "marketing", "promotion", "account_noreply", "postmaster"
+  ],
+
+  "sns_domains": [
+    "facebookmail.com", "instagram.com", "mail.instagram.com", "linkedin.com", "x.com", "twitter.com",
+    "tiktok.com", "threads.net", "band.us", "cafe.naver.com", "discord.com", "reddit.com", "redditmail.com"
+  ],
+
+  "security_keywords": [
+    "로그인", "보안", "비밀번호", "인증번호", "2단계 인증", "2차 인증", "새로운 환경", "새 기기", "해외 로그인",
+    "계정 잠금", "security alert", "sign-in", "sign in", "new login", "password", "verification code"
+  ],
+
+  "payment_failure_keywords": [
+    "결제 실패", "결제실패", "결제 오류", "결제가 실패", "연체", "미납", "납부 기한", "자동이체 실패",
+    "payment failed", "payment declined", "overdue"
+  ],
+
+  "payment_keywords": [
+    "결제", "구매", "영수증", "청구", "주문", "배송", "환불", "납부", "명세서", "충전", "취소 완료",
+    "invoice", "receipt", "order", "payment", "billing", "shipped", "delivery"
+  ],
+
+  "notice_keywords": [
+    "이용약관", "약관 개정", "약관 변경", "개인정보", "처리방침", "수집 출처", "통지", "서비스 종료", "정책 변경",
+    "terms of service", "privacy policy"
+  ],
+
+  "promo_keywords": [
+    "할인", "쿠폰", "이벤트", "특가", "혜택", "세일", "증정", "적립", "프로모션", "신상품", "출시",
+    "sale", "discount", "coupon", "% off", "offer", "free trial", "refer"
+  ],
+
+  "bulk_precedence_values": ["bulk", "list", "junk"],
+
+  "priority": {
+    "_설명": "사람이 보낸 메일의 기한(영업일 기준)으로 우선순위를 정합니다",
+    "high_within_business_days": 2,
+    "normal_within_days": 7
+  }
+}

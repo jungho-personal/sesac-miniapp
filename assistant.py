@@ -1,19 +1,28 @@
-# Solar 로 메일을 분류하고, 참고 자료를 찾아 답장 초안을 쓰는 함수입니다.
+# Solar 로 메일을 판단하고, 참고 자료를 찾아 답장 초안을 쓰는 함수입니다.
 # 화면(app.py)과 감시 프로그램(watcher.py)이 같이 씁니다. 프롬프트와 생성 파라미터는 여기서 바꿉니다.
+# 분류 전체 흐름(규칙 먼저, LLM 은 필요할 때만, 우선순위 점수)은 classifier.py 에 있습니다.
 import json
 from datetime import timedelta, timezone
 
 import db
 from solar import chat, embed
 
-CATEGORIES = ["회신 필요", "참고", "일정·요청", "광고·알림"]
-PRIORITIES = ["높음", "보통", "낮음"]
-CLASSIFY_PROMPT = (
-    "너는 업무 메일을 분류하는 도우미다. 받은 메일 한 통을 읽고 JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
-    '형식: {"분류": "회신 필요|참고|일정·요청|광고·알림 중 하나", "우선순위": "높음|보통|낮음 중 하나", '
-    '"근거": "그렇게 판단한 이유 한 문장", "요약": ["한 줄", "한 줄", "한 줄"]}\n'
-    "요약은 3줄 이내로 쓴다. 메일에 없는 금액, 날짜, 이름은 쓰지 않는다. "
-    "답장이나 회신을 요청하는 메일은 회신 필요, 기한이 가까운 요청은 우선순위 높음으로 한다."
+JUDGE_PROMPT = (
+    "너는 업무 메일을 판단하는 도우미다. 규칙으로 분류하지 못한 메일 한 통을 읽고 JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
+    '형식: {"분류": "아래 6개 중 하나", "근거": "그렇게 판단한 이유 한 문장", '
+    '"기한": "YYYY-MM-DD 또는 null", "요구 행동": "상대가 나에게 바라는 행동 한 문장, 없으면 빈 글", '
+    '"설명 더 필요": true 또는 false, "요약": ["한 줄", "한 줄", "한 줄"]}\n'
+    "분류 기준:\n"
+    "- 회신 필요: 상대가 내 답장(회신, 확인, 의견)을 기다린다\n"
+    "- 일정·요청: 답장보다 행동이 필요하다(회의 참석, 자료 제출, 결재, 기한 있는 처리)\n"
+    "- 참고·공유: 읽기만 하면 된다(보고·회의록 공유, 공지, 참조로 받은 메일)\n"
+    "- 알림·결제: 사람이 아니라 서비스가 자동으로 보낸 알림, 결제, 배송, 보안 안내\n"
+    "- 광고·프로모션: 광고, 할인, 교육·행사 홍보, 뉴스레터\n"
+    "- SNS·커뮤니티: SNS, 카페, 커뮤니티 소식\n"
+    "사람이 직접 쓴 메일이면 앞의 세 개 중에서 고른다. 우선순위는 정하지 않는다.\n"
+    "기한은 메일에 날짜나 '내일', '목요일까지' 같은 표현이 있을 때만 받은 날짜를 기준으로 YYYY-MM-DD 로 바꿔 적고, 없으면 null 로 한다.\n"
+    "설명 더 필요는 요청이 여러 개이거나 조건·숫자가 복잡해 3줄 요약으로는 무엇을 해야 할지 알기 어려우면 true 로 한다.\n"
+    "요약은 3줄 이내로 쓰고, 메일에 없는 금액, 날짜, 이름은 쓰지 않는다."
 )
 REPLY_PROMPT = (
     "너는 업무 메일 답장을 쓰는 도우미다. 원 메일, 사용자가 정한 답장 방향, 참고 자료, 예전 답장 예시를 받아 JSON 하나만 답한다. "
@@ -54,15 +63,40 @@ def ask_json(system, user, log):
 
 
 def classify(mail):
-    # 메일 한 통 → {"분류", "우선순위", "근거", "요약"}
-    data = ask_json(CLASSIFY_PROMPT, mail_text(mail), f"분류: {mail['subject']}")
+    # 메일 한 통 → 분류 결과. 규칙 먼저, 필요할 때만 LLM(judge_mail)을 부릅니다(classifier.py)
+    import classifier
+
+    return classifier.classify(mail)
+
+
+def judge_mail(mail, sig):
+    # 규칙으로 정하지 못한 메일을 Solar 에 묻습니다 → {"분류", "근거", "기한", "요구 행동", "설명 더 필요", "요약"}
+    import classifier
+
+    received = mail.get("received_at")
+    weekday = "월화수목금토일"[received.astimezone(KST).weekday()] if received else ""
+    extra = [f"받은 날짜: {kst_text(received)[:10]}({weekday})" if received else "받은 날짜: 알 수 없음"]
+    if sig["attachments"]:
+        extra.append("첨부파일: " + ", ".join(sig["attachments"][:10]))
+    if sig["cc_only"]:
+        extra.append("나는 받는 사람이 아니라 참조(CC)로 받았다")
+    if sig["important"]:
+        extra.append("보낸 사람은 내가 지정한 중요 발신자다")
+    data = ask_json(JUDGE_PROMPT, "\n".join(extra) + "\n\n" + mail_text(mail), f"판단: {mail['subject']}")
+    category = data.get("분류")
+    if category not in classifier.CATEGORIES:
+        raise ValueError("분류가 정한 값이 아닙니다")
     summary = data.get("요약") or []
     if isinstance(summary, str):
         summary = [line for line in summary.splitlines() if line.strip()]
-    category, priority = data.get("분류"), data.get("우선순위")
-    if category not in CATEGORIES or priority not in PRIORITIES:
-        raise ValueError("분류나 우선순위가 정한 값이 아닙니다")
-    return {"분류": category, "우선순위": priority, "근거": str(data.get("근거", "")), "요약": [str(s) for s in summary[:3]]}
+    return {
+        "분류": category,
+        "근거": str(data.get("근거", "")),
+        "기한": classifier.parse_deadline(data.get("기한")),
+        "요구 행동": str(data.get("요구 행동") or ""),
+        "설명 더 필요": data.get("설명 더 필요") is True,
+        "요약": [str(line) for line in summary[:3]],
+    }
 
 
 def search_text(mail, direction):

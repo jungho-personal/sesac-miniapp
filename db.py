@@ -100,6 +100,21 @@ UPDATE {SCHEMA}.mails SET dedup_key = lower(btrim(message_id, '<> ')) WHERE dedu
 -- 같은 메일은 계정마다 한 줄만. 폴더 안 번호(UID)는 폴더를 옮기면 바뀌므로 더 이상 고유 기준으로 쓰지 않습니다
 ALTER TABLE {SCHEMA}.mails DROP CONSTRAINT IF EXISTS mails_provider_uidvalidity_uid_key;
 CREATE UNIQUE INDEX IF NOT EXISTS mails_dedup_idx ON {SCHEMA}.mails (provider, dedup_key);
+
+-- 2차 분류 엔진: 규칙으로 정했는지(rule) LLM 으로 정했는지(llm), 적용한 규칙과 우선순위 근거, LLM 이 뽑은 사실
+ALTER TABLE {SCHEMA}.mails
+    ADD COLUMN IF NOT EXISTS classified_by    text,
+    ADD COLUMN IF NOT EXISTS rule_hits        jsonb,
+    ADD COLUMN IF NOT EXISTS deadline         date,
+    ADD COLUMN IF NOT EXISTS requested_action text,
+    ADD COLUMN IF NOT EXISTS needs_detail     boolean;
+
+-- 중요 발신자(주소 또는 @도메인). 대시보드에서 추가·삭제합니다. 저장소에는 올리지 않고 DB 에만 둡니다
+CREATE TABLE IF NOT EXISTS {SCHEMA}.important_senders (
+    pattern    text PRIMARY KEY,
+    memo       text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
@@ -205,12 +220,56 @@ def fill_details(mail_id, item, labels=()):
 
 
 def save_analysis(mail_id, result):
+    # classifier.classify 결과를 저장합니다
     with connect() as conn:
         conn.execute(
             f"""UPDATE {SCHEMA}.mails SET category = %s, priority = %s, reason = %s, summary = %s,
+                classified_by = %s, rule_hits = %s, deadline = %s, requested_action = %s, needs_detail = %s,
                 analyzed_at = now() WHERE id = %s""",
-            (result["분류"], result["우선순위"], result["근거"], json.dumps(result["요약"], ensure_ascii=False), mail_id),
+            (result["분류"], result["우선순위"], result["근거"], json.dumps(result["요약"], ensure_ascii=False),
+             result.get("판단"), json.dumps(result.get("규칙", []), ensure_ascii=False), result.get("기한"),
+             result.get("요구 행동", ""), result.get("설명 필요", False), mail_id),
         )
+
+
+# ---------- 중요 발신자 ----------
+
+
+def list_important_senders():
+    with connect() as conn:
+        return conn.execute(f"SELECT pattern, memo, created_at FROM {SCHEMA}.important_senders ORDER BY pattern").fetchall()
+
+
+def add_important_sender(pattern, memo=""):
+    # pattern 은 메일 주소(a@b.com) 또는 도메인(@b.com)
+    pattern = pattern.strip().lower()
+    if not pattern or "@" not in pattern:
+        raise ValueError("메일 주소(a@b.com) 또는 @도메인(@b.com) 형식이어야 합니다")
+    with connect() as conn:
+        conn.execute(
+            f"""INSERT INTO {SCHEMA}.important_senders (pattern, memo) VALUES (%s, %s)
+                ON CONFLICT (pattern) DO UPDATE SET memo = EXCLUDED.memo""",
+            (pattern, memo.strip()),
+        )
+
+
+def remove_important_sender(pattern):
+    with connect() as conn:
+        conn.execute(f"DELETE FROM {SCHEMA}.important_senders WHERE pattern = %s", (pattern.strip().lower(),))
+
+
+def match_important_sender(address):
+    # 보낸 사람 주소가 중요 발신자 목록에 맞으면 맞은 항목을, 아니면 None 을 돌려줍니다
+    address = (address or "").lower()
+    if not address:
+        return None
+    domain = "@" + address.split("@")[-1]
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT pattern FROM {SCHEMA}.important_senders WHERE pattern = %s OR pattern = %s LIMIT 1",
+            (address, domain),
+        ).fetchone()
+    return row["pattern"] if row else None
 
 
 def unanalyzed_mails(limit=20):

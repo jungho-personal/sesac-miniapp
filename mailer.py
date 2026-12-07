@@ -5,6 +5,7 @@
 #   네이버로 받은 메일 → 네이버 계정으로 답장, Gmail 로 받은 메일 → Gmail 계정으로 답장
 # 접속이나 로그인에 실패하면 imaplib.IMAP4.error, smtplib.SMTPException, OSError 가 그대로 올라갑니다.
 import hashlib
+import html
 import imaplib
 import os
 import re
@@ -110,7 +111,7 @@ class MailClient:
             uid=uid,
             sender=sender,
             sender_address=parseaddr(sender)[1],
-            subject=_decode(msg.get("Subject", "")),
+            subject=html.unescape(_decode(msg.get("Subject", ""))),  # 네이버 카페 제목의 &#...; 같은 표기를 풉니다
             received_at=received_at,
             body=_body_text(msg),
             message_id=_one_line(msg.get("Message-ID", "")),
