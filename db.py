@@ -508,3 +508,82 @@ def reset_generated(mail_id):
     # 브리핑·초안을 감시 프로그램이 다시 만들게 합니다(봇이 다시 만들다 실패했을 때)
     with connect() as conn:
         conn.execute(f"UPDATE {SCHEMA}.mails SET generated_at = NULL, generate_tries = 0 WHERE id = %s", (mail_id,))
+
+
+# ---------- 대시보드·이력 화면 ----------
+
+# 보낸 메일(s)이 받은 메일(m)에 대한 답장인지: 같은 계정에서 보냈고, 답장 머리글(In-Reply-To, References)에
+# 원 메일의 Message-ID 가 있거나, 머리글이 없으면 제목이 "Re: 원 제목"이고 받는 사람에 원 보낸 사람이 있을 때
+REPLY_MATCH_SQL = """
+    s.provider = m.provider AND s.direction IN ('sent', 'both') AND s.id <> m.id AND m.message_id <> '' AND (
+        position(lower(m.message_id) in lower(coalesce(s.headers->>'In-Reply-To', '') || ' ' || s.references_)) > 0
+        OR (lower(s.subject) IN (lower('re: ' || m.subject), lower('re:' || m.subject))
+            AND jsonb_exists(lower(coalesce(s.to_addresses, '[]'::jsonb)::text)::jsonb, lower(m.sender_address)))
+    )"""
+
+
+def mails_between(start, end, providers=None):
+    # 기간 안의 메일(받은·보낸 모두, 본문 제외)과 답장 여부. 대시보드 집계에 씁니다
+    sql = f"""SELECT m.id, m.provider, m.direction, m.category, m.priority, m.classified_by, m.received_at,
+                     m.sender, m.sender_address, m.subject, m.deadline,
+                     EXISTS (SELECT 1 FROM {SCHEMA}.mails s WHERE {REPLY_MATCH_SQL}) AS replied
+              FROM {SCHEMA}.mails m WHERE m.received_at >= %s AND m.received_at < %s"""
+    params = [start, end]
+    if providers:
+        sql += " AND m.provider = ANY(%s)"
+        params.append(list(providers))
+    with connect() as conn:
+        return conn.execute(sql + " ORDER BY m.received_at", params).fetchall()
+
+
+def history_mails(start, end, providers=None, categories=None, keyword="", limit=300):
+    # 이력 화면 목록: 기간 안의 받은 메일과 답장 여부, Discord 에서 한 일 수
+    sql = f"""SELECT m.id, m.provider, m.received_at, m.sender, m.sender_address, m.subject, m.category, m.priority,
+                     m.classified_by, m.notify_status,
+                     EXISTS (SELECT 1 FROM {SCHEMA}.mails s WHERE {REPLY_MATCH_SQL}) AS replied,
+                     (SELECT count(*) FROM {SCHEMA}.discord_log l WHERE l.mail_id = m.id) AS discord_actions
+              FROM {SCHEMA}.mails m
+              WHERE m.direction <> 'sent' AND m.received_at >= %s AND m.received_at < %s"""
+    params = [start, end]
+    if providers:
+        sql += " AND m.provider = ANY(%s)"
+        params.append(list(providers))
+    if categories:
+        sql += " AND m.category = ANY(%s)"
+        params.append(list(categories))
+    if keyword.strip():
+        sql += " AND (m.subject ILIKE %s OR m.sender ILIKE %s OR m.sender_address ILIKE %s)"
+        params += [f"%{keyword.strip()}%"] * 3
+    sql += " ORDER BY m.received_at DESC LIMIT %s"
+    params.append(limit)
+    with connect() as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def actual_replies(mail_id):
+    # 이 메일에 내가 실제로 보낸 답장(보낸편지함에서 수집한 메일)
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT s.id, s.received_at AS sent_at, s.subject, s.to_addresses, s.body
+                FROM {SCHEMA}.mails m JOIN {SCHEMA}.mails s ON {REPLY_MATCH_SQL}
+                WHERE m.id = %s ORDER BY s.received_at""",
+            (mail_id,),
+        ).fetchall()
+
+
+def discord_history(mail_id):
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT action, user_text, before_text, after_text, created_at FROM {SCHEMA}.discord_log "
+            f"WHERE mail_id = %s ORDER BY created_at",
+            (mail_id,),
+        ).fetchall()
+
+
+def saved_drafts(mail_id):
+    # 앱·Discord 에서 임시보관함에 저장한 초안
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT subject, direction, body, saved_as, sent_at FROM {SCHEMA}.sent_replies WHERE mail_id = %s ORDER BY sent_at",
+            (mail_id,),
+        ).fetchall()

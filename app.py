@@ -3,10 +3,8 @@
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 # InboxPilot 화면: 감시 프로그램(watcher.py)이 DB 에 저장한 메일 목록을 보여 주고,
 # 참고 자료를 찾아 답장 초안을 쓴 뒤, 그 메일을 받은 계정의 임시보관함에 저장합니다(발송은 사람이 직접).
-import hmac
 import imaplib
 import os
-import time
 
 import psycopg
 import requests
@@ -15,6 +13,7 @@ from imapclient.exceptions import IMAPClientError
 from dotenv import load_dotenv
 
 import assistant
+from auth import login
 import db
 import mailer
 from assistant import kst_text
@@ -72,44 +71,6 @@ def run_feature(feature, *inputs):
     except psycopg.Error:
         st.error("DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다.")
     return None
-
-
-LOGIN_MAX_FAILS = 5  # 이 횟수만큼 틀리면
-LOGIN_LOCK_SECONDS = 600  # 이 시간(초) 동안 모든 접속의 로그인을 막습니다(4자리 비밀번호를 하나씩 대입해 보는 것을 막음)
-
-
-@st.cache_resource(show_spinner=False)
-def login_guard():
-    # 모든 접속이 같이 쓰는 틀린 횟수 기록(앱이 다시 켜지면 초기화됩니다)
-    return {"fails": 0, "locked_until": 0.0}
-
-
-def login():
-    # .env 의 LOGIN_PASSWORD(숫자 4자리)를 맞게 넣어야 화면이 열립니다
-    expected = os.getenv("LOGIN_PASSWORD", "")
-    if not expected:
-        st.error("LOGIN_PASSWORD 가 없어 화면을 열 수 없습니다. .env(배포에서는 Railway 변수)에 숫자 4자리를 넣습니다.")
-        st.stop()
-    if st.session_state.get("logged_in"):
-        return
-    guard = login_guard()
-    wait = int(guard["locked_until"] - time.time())
-    if wait > 0:
-        st.error(f"비밀번호를 여러 번 틀려 로그인을 잠시 막았습니다. {wait // 60 + 1}분 뒤 다시 시도합니다.")
-        st.stop()
-    with st.form("login"):
-        password = st.text_input("비밀번호 4자리", type="password", max_chars=4)
-        if st.form_submit_button("들어가기", type="primary"):
-            if hmac.compare_digest(password, expected):
-                guard["fails"] = 0
-                st.session_state.logged_in = True
-                st.rerun()
-            guard["fails"] += 1
-            if guard["fails"] >= LOGIN_MAX_FAILS:
-                guard["fails"], guard["locked_until"] = 0, time.time() + LOGIN_LOCK_SECONDS
-                print("[로그인] 비밀번호를 여러 번 틀려 로그인을 막았습니다", flush=True)
-            st.error("비밀번호가 맞지 않습니다.")
-    st.stop()
 
 
 @st.cache_resource(show_spinner=False)
