@@ -75,6 +75,8 @@ def signals(mail):
         "payment": _found(subject_l, r["payment_keywords"]),
         "notice": _found(subject_l, r["notice_keywords"]),
         "promo": _found(subject_l, r["promo_keywords"]),
+        # 답장·후속 조치를 바라는 낱말은 제목과 본문에서 모두 찾습니다(영업·제안 메일은 제목이 밋밋한 경우가 많음)
+        "reply_request": _found(f"{subject_l}\n{(mail.get('body') or '').lower()}", r["reply_request_keywords"]["words"]),
         "important": db.match_important_sender(address),
         "cc_only": bool(me) and me not in to and me in cc,
         "attachments": mail.get("attachments") or [],
@@ -113,6 +115,9 @@ def rule_category(sig):
             return "알림·결제", automated + [f"공지 낱말({', '.join(sig['notice'])})"]
         if sig["promo"]:
             return "광고·프로모션", automated + [f"광고 낱말({', '.join(sig['promo'])})"]
+        if sig["reply_request"] and not any("List-Unsubscribe" in b for b in sig["bulk"]):
+            # 자동 발송 표시만 있고 정할 낱말이 없는데 답장·후속 조치를 바라는 글이면 사람이 보낸 메일일 수 있어 LLM 에 묻습니다
+            return None, automated + [f"답장·후속 조치 낱말({', '.join(sig['reply_request'][:5])}) → LLM 판단"]
         if "gmail:updates" in sig["labels"]:
             return "알림·결제", automated
         if any("List-Unsubscribe" in b for b in sig["bulk"]):

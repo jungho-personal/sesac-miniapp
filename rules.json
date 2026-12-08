@@ -50,6 +50,15 @@
     "sale", "discount", "coupon", "% off", "offer", "free trial", "refer"
   ],
 
+  "reply_request_keywords": {
+    "_설명": "자동 발송 표시는 있지만 결제·보안·공지·광고 낱말이 하나도 없는 메일에서, 제목이나 본문에 이 낱말이 있으면 '알림·결제'로 정하지 않고 LLM 에 넘깁니다(답장이나 후속 조치가 필요한 메일을 놓치지 않게). 결제·광고 낱말이 걸린 메일과 뉴스레터(List-Unsubscribe)는 그대로 규칙으로 정합니다",
+    "words": [
+      "요청", "회신", "답변", "답장", "부탁", "문의", "검토", "의견", "협조", "회의", "미팅", "제안",
+      "될까요", "할까요", "주실 수", "주시면", "주시겠", "가능할까요", "가능하실까요",
+      "please reply", "please respond", "let me know", "could you", "would you"
+    ]
+  },
+
   "bulk_precedence_values": ["bulk", "list", "junk"],
 
   "priority": {
