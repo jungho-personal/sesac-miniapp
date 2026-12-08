@@ -56,5 +56,16 @@
     "_설명": "사람이 보낸 메일의 기한(영업일 기준)으로 우선순위를 정합니다",
     "high_within_business_days": 2,
     "normal_within_days": 7
+  },
+
+  "work_hours": {
+    "_설명": "Discord 알림을 보내는 업무 시간(한국 시각). 시간 밖에도 수집·분류·브리핑·초안은 그대로 만들고 알림만 미뤄 아침 정리(digest_at)에 한 번에 보냅니다. 알림·결제 중 우선순위 높음(보안 알림·결제 실패)은 시간 밖에도 바로 보냅니다. enabled 를 false 로 두면 예전처럼 늘 바로 알립니다",
+    "enabled": true,
+    "start": "08:00",
+    "end": "18:00",
+    "weekdays": "월화수목금",
+    "korean_holidays": true,
+    "days_off": [],
+    "digest_at": "08:00"
   }
 }

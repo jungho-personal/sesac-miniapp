@@ -12,4 +12,5 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "imapclient>=4.3.0",
     "discord-py>=2.4",
+    "holidays>=0.110",
 ]

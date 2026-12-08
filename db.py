@@ -150,6 +150,21 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.discord_log (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- 아침 정리를 보낸 날(한국 날짜). 하루에 한 번만 보내고, 봇이 다시 켜져도 두 번 보내지 않습니다.
+-- notify_status 에 later(업무 시간 밖이라 미룸) / digest(아침 정리에 넣음)가 더해집니다
+-- 표를 처음 만드는 날은 이미 보낸 것으로 적어 둡니다(그날 메일은 이미 하나씩 알렸으므로)
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = '{SCHEMA}'
+                   AND table_name = 'digest_log') THEN
+        CREATE TABLE {SCHEMA}.digest_log (
+            day        date PRIMARY KEY,
+            mail_count int NOT NULL DEFAULT 0,
+            sent_at    timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO {SCHEMA}.digest_log (day) VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date);
+    END IF;
+END $$;
+
 -- 중요 발신자(주소 또는 @도메인). 대시보드에서 추가·삭제합니다. 저장소에는 올리지 않고 DB 에만 둡니다
 CREATE TABLE IF NOT EXISTS {SCHEMA}.important_senders (
     pattern    text PRIMARY KEY,
@@ -453,6 +468,40 @@ def set_notify(mail_id, status):
             f"UPDATE {SCHEMA}.mails SET notify_status = %s, notified_at = CASE WHEN %s = 'sent' THEN now() END WHERE id = %s",
             (status, status, mail_id),
         )
+
+
+def digest_mails(start, end):
+    # 아침 정리에 담을 받은 메일: 받은 시각이 [start, end) 이거나, 업무 시간 밖이라 알림을 미룬(later) 메일.
+    # 분류와 브리핑·초안이 끝난 것만(아직이면 업무 시간에 하나씩 알림)
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT * FROM {SCHEMA}.mails WHERE direction <> 'sent'
+                AND analyzed_at IS NOT NULL AND (generated_at IS NOT NULL OR generate_tries >= %s)
+                AND ((received_at >= %s AND received_at < %s) OR notify_status = 'later')
+                ORDER BY received_at""",
+            (GENERATE_MAX_TRIES, start, end),
+        ).fetchall()
+
+
+def digest_sent(day):
+    with connect() as conn:
+        return conn.execute(f"SELECT 1 FROM {SCHEMA}.digest_log WHERE day = %s", (day,)).fetchone() is not None
+
+
+def record_digest(day, notify_ids, other_ids):
+    # 아침 정리를 보냈다고 적고, 담은 메일 중 아직 알리지 않은 것을 digest(알림 대상) / none 으로 표시합니다
+    with connect() as conn:
+        conn.execute(
+            f"INSERT INTO {SCHEMA}.digest_log (day, mail_count) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (day, len(notify_ids) + len(other_ids)),
+        )
+        for status, ids in (("digest", notify_ids), ("none", other_ids)):
+            if ids:
+                conn.execute(
+                    f"""UPDATE {SCHEMA}.mails SET notify_status = %s
+                        WHERE id = ANY(%s) AND (notify_status IS NULL OR notify_status = 'later')""",
+                    (status, list(ids)),
+                )
 
 
 def remember_discord_message(message_id, mail_id):

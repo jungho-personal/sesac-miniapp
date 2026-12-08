@@ -6,10 +6,13 @@
 # - 버튼: 초안 보기(또는 초안 만들기) / 브리핑 / 분류 고치기. 임시보관함에 저장은 초안 메시지에만 둡니다
 # - 대화: 봇 메시지에 답장(Reply)으로 말하면 그 메일, 그냥 말하면 가장 최근에 이야기한 메일을 두고
 #   초안 수정, 임시보관함 저장, 분류 변경, 질문 답변을 합니다. 앱은 메일을 보내지 않습니다(임시보관함 저장까지)
+# - 업무 시간(rules.json "work_hours", 기본 평일 08~18시, 공휴일 제외) 밖에는 알림을 미루고(later),
+#   업무일 아침 8시에 "아침 정리" 한 통으로 모아 보냅니다. 알림·결제 중 우선순위 높음은 시간 밖에도 바로 보냅니다
+#   아침 정리의 고르기 메뉴(custom_id ip:pick:0, 고른 값 = 메일 id)로 메일을 고르면 기존 알림 카드와 버튼이 옵니다
 # - DISCORD_USER_ID 로 정한 나에게만 DM 을 보내고, 나 말고 다른 사람의 버튼·말에는 답하지 않습니다
 import asyncio
 import os
-from datetime import datetime
+from datetime import date, datetime
 
 import discord
 from discord.ext import tasks
@@ -21,8 +24,11 @@ import assistant  # noqa: E402
 import classifier  # noqa: E402
 import db  # noqa: E402
 import mailer  # noqa: E402
+import worktime  # noqa: E402
 
 NOTIFY_SECONDS = 15  # 알림 보낼 메일을 DB 에서 확인하는 간격
+DIGEST_CHECK_SECONDS = 60  # 아침 정리를 보낼 때인지 확인하는 간격
+DIGEST_MENU_LIMIT = 25  # Discord 고르기 메뉴 한 개에 넣을 수 있는 최대 항목 수
 DISCORD_LIMIT = 1900  # Discord 메시지 한 통 글자 수 상한(2000)보다 조금 작게
 PRIORITY_MARK = {"높음": "🔴", "보통": "🟡", "낮음": "⚪"}
 PRIORITY_COLOR = {"높음": 0xE03E3E, "보통": 0xE5B53A, "낮음": 0x8A8F98}  # Embed 왼쪽 색 띠
@@ -134,6 +140,90 @@ def draft_embed(mail):
     return embed
 
 
+def digest_pending():
+    # 오늘 아침 정리를 보낼 때가 됐는데 아직 안 보냈으면 True(그동안 온 메일은 하나씩 알리지 않고 아침 정리에 넣습니다)
+    day = worktime.digest_due()
+    return day is not None and not db.digest_sent(day)
+
+
+def _sort_key(mail):
+    # 우선순위 높은 것 먼저, 같으면 기한 빠른 것, 그다음 받은 순
+    rank = {"높음": 0, "보통": 1, "낮음": 2}.get(mail.get("priority"), 3)
+    return rank, mail.get("deadline") or date.max, mail.get("received_at") or datetime.min.replace(tzinfo=assistant.KST)
+
+
+def is_imminent(mail, today):
+    # 기한 임박: 기한이 지났거나 영업일 기준 high_within_business_days(기본 2일) 이내
+    deadline = mail.get("deadline")
+    if not deadline:
+        return False
+    within = classifier.rules()["priority"]["high_within_business_days"]
+    return deadline < today or classifier.business_days_between(today, deadline) <= within
+
+
+def build_digest(mails, day, start, end):
+    # 아침 정리 한 통: 기한 임박 → 회신 필요 → 일정·요청 → 알림·결제(높음) 순으로 번호를 매겨 보여 주고,
+    # 나머지(참고·공유, 알림·결제 낮음·보통, 광고·SNS)는 건수만. 번호 붙은 메일은 아래 고르기 메뉴로 기존 카드(버튼)를 엽니다
+    notify = [m for m in mails if should_notify(m)]
+    urgent_sent = [m for m in notify if m.get("notify_status") == "sent" and worktime.is_urgent(m)]  # 밤사이 바로 알린 급한 메일
+    listed = sorted((m for m in notify if m.get("notify_status") != "sent"), key=_sort_key)
+    others = [m for m in mails if not should_notify(m)]
+    imminent = [m for m in listed if is_imminent(m, day)]
+    sections = [("⏰ 기한 임박", imminent)]
+    for title, category in (("✉️ 회신 필요", "회신 필요"), ("📅 일정·요청", "일정·요청"), ("🔔 알림·결제", "알림·결제")):
+        sections.append((title, [m for m in listed if m.get("category") == category and m not in imminent]))
+
+    lines = [f"{worktime.day_text(start.date())} {start:%H:%M} ~ {worktime.day_text(end.date())} {end:%H:%M} · 받은 메일 {len(mails)}통"]
+    ordered = []
+    for title, items in sections:
+        if not items:
+            continue
+        lines += ["", f"**{title} ({len(items)})**"]
+        for mail in items:
+            ordered.append(mail)
+            parts = [discord.utils.escape_markdown(sender_name(mail))]
+            if title == "⏰ 기한 임박":
+                parts.append(mail.get("category") or "")
+            if mail.get("deadline"):
+                parts.append(deadline_text(mail["deadline"]))
+            if assistant.current_draft(mail):
+                parts.append("초안 있음")
+            subject = discord.utils.escape_markdown(cut(mail.get("subject") or "(제목 없음)", 80))
+            lines.append(f"{len(ordered)}. {PRIORITY_MARK.get(mail.get('priority'), '')} {subject} · {' · '.join(parts)}")
+    if not ordered:
+        lines += ["", "답하거나 챙길 메일이 없습니다."]
+
+    count = lambda names: sum(m.get("category") in names for m in others)  # noqa: E731
+    rest = [f"📄 참고·공유 {count({'참고·공유'})}통", f"🔔 알림·결제 {count({'알림·결제'})}통",
+            f"📢 광고·SNS {count({'광고·프로모션', 'SNS·커뮤니티'})}통"]
+    lines += ["", " · ".join(rest)]
+    if urgent_sent:
+        lines.append(f"🚨 밤사이 바로 알린 급한 메일 {len(urgent_sent)}통")
+
+    priorities = {m.get("priority") for m in ordered}
+    color = next((PRIORITY_COLOR[p] for p in ("높음", "보통") if p in priorities), PRIORITY_COLOR["낮음"])
+    embed = discord.Embed(title=f"🌅 아침 정리 · {worktime.day_text(day)}", description=cut("\n".join(lines), 4000), color=color)
+    view = None
+    if ordered:
+        footer = "아래 메뉴에서 메일을 고르면 초안 보기·브리핑·분류 고치기 버튼이 있는 카드가 옵니다."
+        if len(ordered) > DIGEST_MENU_LIMIT:
+            footer += f" 메뉴에는 앞 {DIGEST_MENU_LIMIT}통만 있습니다."
+        embed.set_footer(text=footer)
+        view = discord.ui.View(timeout=None)
+        view.add_item(discord.ui.Select(
+            custom_id="ip:pick:0", placeholder="📬 메일 골라 보기",
+            options=[discord.SelectOption(
+                label=cut(f"{n}. {PRIORITY_MARK.get(m.get('priority'), '')} {m.get('subject') or '(제목 없음)'}", 100),
+                description=cut(f"{m.get('category')} · {sender_name(m)}", 100), value=str(m["id"]))
+                for n, m in enumerate(ordered[:DIGEST_MENU_LIMIT], 1)],
+        ))
+
+    head = [f"{title.split(' ', 1)[1]} {len(items)}" for title, items in sections if items]
+    text = "🌅 아침 정리 · " + (" · ".join(head) if head else "챙길 메일 없음")
+    return {"text": text, "embed": embed, "view": view,
+            "notify_ids": [m["id"] for m in listed], "other_ids": [m["id"] for m in others]}
+
+
 def cut(text, limit=DISCORD_LIMIT):
     return text if len(text) <= limit else text[: limit - 5] + "…(잘림)"
 
@@ -196,6 +286,7 @@ class InboxPilotBot(discord.Client):
 
     async def setup_hook(self):
         self.notify_loop.start()
+        self.digest_loop.start()
 
     async def on_ready(self):
         self.owner = await self.fetch_user(self.owner_id)
@@ -219,9 +310,15 @@ class InboxPilotBot(discord.Client):
         except Exception as error:  # noqa: BLE001 - DB 가 잠깐 끊겨도 다음에 다시 봅니다
             log(f"알림 확인 실패: {type(error).__name__}")
             return
+        work_time = await asyncio.to_thread(worktime.is_work_time) and not await asyncio.to_thread(digest_pending)
         for mail in mails:
             if not should_notify(mail):
                 await asyncio.to_thread(db.set_notify, mail["id"], "none")
+                continue
+            if not work_time and not worktime.is_urgent(mail):
+                # 업무 시간 밖: 알림을 미뤄 아침 정리에 넣습니다(보안 알림·결제 실패만 바로 보냄)
+                await asyncio.to_thread(db.set_notify, mail["id"], "later")
+                log(f"업무 시간 밖이라 아침 정리로 미룸: {mail['category']} / {mail['subject']}")
                 continue
             try:
                 await self.send_about(self.owner, mail, notify_text(mail), mail_view(mail), notify_embed(mail))
@@ -235,6 +332,30 @@ class InboxPilotBot(discord.Client):
     async def before_notify(self):
         await self.wait_until_ready()
 
+    @tasks.loop(seconds=DIGEST_CHECK_SECONDS)
+    async def digest_loop(self):
+        # 업무일 digest_at(기본 08:00)이 지났고 오늘 아침 정리를 아직 안 보냈으면 보냅니다
+        if self.owner is None:
+            return
+        try:
+            day = await asyncio.to_thread(worktime.digest_due)
+            if day is None or await asyncio.to_thread(db.digest_sent, day):
+                return
+            start, end = await asyncio.to_thread(worktime.digest_window, day)
+            mails = await asyncio.to_thread(db.digest_mails, start, end)
+            digest = build_digest(mails, day, start, end)
+            extra = {"view": digest["view"]} if digest["view"] else {}
+            await self.owner.send(digest["text"], embed=digest["embed"], **extra)
+        except Exception as error:  # noqa: BLE001 - DB·Discord 가 잠깐 끊겨도 다음 확인 때 다시 보냅니다
+            log(f"아침 정리 실패(다시 시도): {type(error).__name__}: {error}")
+            return
+        await asyncio.to_thread(db.record_digest, day, digest["notify_ids"], digest["other_ids"])
+        log(f"아침 정리 보냄: {day} / 메일 {len(mails)}통(알림 대상 {len(digest['notify_ids'])})")
+
+    @digest_loop.before_loop
+    async def before_digest(self):
+        await self.wait_until_ready()
+
     async def on_interaction(self, interaction):
         custom_id = (interaction.data or {}).get("custom_id", "")
         if not custom_id.startswith("ip:"):
@@ -243,12 +364,16 @@ class InboxPilotBot(discord.Client):
             await interaction.response.send_message("이 버튼은 메일함 주인만 쓸 수 있습니다.", ephemeral=True)
             return
         _, action, mail_id = custom_id.split(":")
+        if action == "pick":  # 아침 정리의 고르기 메뉴: 고른 값이 메일 id 입니다
+            mail_id = interaction.data["values"][0]
         await interaction.response.defer()  # 3초 안에 답해야 하므로 먼저 "처리 중"으로 둡니다
         channel = interaction.channel
         try:
             mail = await asyncio.to_thread(db.get_mail, int(mail_id))
             if mail is None:
                 await channel.send("이 메일을 DB 에서 찾지 못했습니다.")
+            elif action == "pick":
+                await self.send_about(channel, mail, view=mail_view(mail), embed=notify_embed(mail))
             elif action == "brief":
                 await self.send_about(channel, mail, view=mail_view(mail), embed=brief_embed(mail))
             elif action == "draft":

@@ -1,7 +1,7 @@
 # InboxPilot 작업 요약 (AI 세션 인수인계용)
 
 새 AI 세션은 이 파일을 먼저 읽고, 그다음 `AGENTS.md` → `requirements.md`(맨 아래 "2차 요구사항") 순서로 읽는다.
-마지막 갱신: 2026-12-07 (2차 1~6단계 + UI/UX·출력물 다듬기(7) 완료·배포, 커밋 `f08167c` 까지 push 됨)
+마지막 갱신: 2026-12-08 (2차 1~7단계 + 감시 시간 제약·아침 정리(8) 구현. 8단계는 커밋 전)
 
 ---
 
@@ -37,6 +37,7 @@ watcher.py ─ 수집(중복 방지) ─▶ db.py ─▶ PostgreSQL + pgvector (
    ├ classifier.classify   규칙 먼저(rules.json) → 못 정하면 Solar 판단 → 우선순위 점수
    ├ assistant.generate    분류별 브리핑 + (필요하면) RAG 답장 초안
    └ discord_bot.run       알림 DM, 버튼, 대화(같은 worker 프로세스, DISCORD_BOT_TOKEN 있을 때)
+                            업무 시간 밖이면 알림을 미루고(worktime.py) 업무일 08:00 에 아침 정리 한 통
 app.py(st.navigation: 대시보드 → 이력 → 직접 답장 쓰기(1차)) · pages/1_대시보드.py · pages/2_이력.py  ← auth.py 로그인 공유
 ```
 
@@ -48,9 +49,10 @@ app.py(st.navigation: 대시보드 → 이력 → 직접 답장 쓰기(1차)) ·
 | `auth.py` | 4자리 로그인(`LOGIN_PASSWORD`), 5번 틀리면 10분 모든 접속 잠금. 세션 안에서는 화면을 옮겨도 유지 |
 | `watcher.py` | 감시 프로그램. `WATCH_FOLDERS`, `sync_folder`, `analyze_pending` → `generate_pending`, `--once`(시험용 한 번 확인) |
 | `classifier.py` | 신호 수집(`signals`), 규칙 분류(`rule_category`), 우선순위(`priority`), 전체(`classify`), LLM 기한 검증(날짜 표현 없으면 버림) |
-| `rules.json` | 규칙 값(메일함 분류 표시 매핑, 광고 머리말, 자동 발송 주소, SNS 도메인, 보안·결제·공지·광고 낱말, 우선순위 기준). 고치면 재시작 없이 반영 |
+| `rules.json` | 규칙 값(메일함 분류 표시 매핑, 광고 머리말, 자동 발송 주소, SNS 도메인, 보안·결제·공지·광고 낱말, 우선순위 기준, 업무 시간 `work_hours`). 고치면 재시작 없이 반영 |
 | `assistant.py` | 프롬프트 전부(JUDGE / BRIEF·BRIEF_FORMATS / REPLY / CHAT / AUTO_DIRECTION), `judge_mail`, `generate`, `brief_mail`, `auto_draft`, `draft_reply`(RAG), `chat_about_mail`, `ask_json`(JSON 깨지면 한 번 더 물음) |
 | `discord_bot.py` | 알림 루프(15초), 버튼(`ip:<행동>:<메일 id>` custom_id → 재시작해도 동작), DM 대화 처리, 분류 정정 시 우선순위 재계산·재생성. 메시지 모양은 `notify_embed`·`brief_embed`·`draft_embed`(우선순위 색 띠 Embed), 버튼은 `mail_view` |
+| `worktime.py` | 업무 시간 판단(한국 시각): `is_work_time`, `is_urgent`(알림·결제 높음), `digest_window`(직전 업무일 end ~ 오늘 digest_at), `digest_due`. 값은 `rules.json` 의 `work_hours`, 공휴일은 `holidays` 패키지(KR, 대체공휴일 포함) |
 | `mailer.py` | `display_sender`(보낸 사람 표시 이름. 비었거나 null·이름없음 같은 값이면 메일 아이디(@ 앞), 주소도 없으면 "-" — Discord·대시보드·이력·브리핑이 같이 씀), IMAP 읽기·해석(`MailItem`, `dedup_key`), 답장 메일 만들기(Re:, In-Reply-To, References), 임시보관함 저장(IMAP APPEND `\Draft`). SMTP 발송 함수는 남아 있지만 앱은 쓰지 않음 |
 | `db.py` | 스키마(`SCHEMA_SQL`, `init_db` 는 여러 번 불러도 안전한 마이그레이션) + 모든 읽기·쓰기 함수 |
 | `solar.py` | `chat`(solar-mini-4-5), `embed`(Upstage embedding-query/passage, 4096차원) |
@@ -64,10 +66,10 @@ app.py(st.navigation: 대시보드 → 이력 → 직접 답장 쓰기(1차)) ·
   - 수집: provider, folder, direction(`received`/`sent`/`both`), uidvalidity, uid, **dedup_key**(Message-ID 소문자, 없으면 sha1 `nomid:`), message_id, references_, sender, sender_address, subject, received_at, body, to/cc_addresses, headers(규칙용 일부), attachments(이름), mailbox_labels(`naver:프로모션`, `gmail:promotions` 등)
   - 분류: category, priority, reason, summary, classified_by(`rule`/`llm`/`user`), rule_hits(적용 규칙 + 우선순위 계산 근거), deadline, requested_action, needs_detail, analyzed_at
   - 생성: briefing_kind(`detail`/`normal`/`summary`/`oneline`/`none`), briefing, auto_draft, auto_draft_direction, auto_draft_sources, generated_at, generate_tries(3번 실패하면 멈춤)
-  - Discord: notify_status(`sent`/`none`/`old`/NULL=아직), notified_at, working_draft(대화로 고친 지금 초안)
+  - Discord: notify_status(`sent`/`none`/`old`/`later`=업무 시간 밖이라 미룸/`digest`=아침 정리에 넣음/NULL=아직), notified_at, working_draft(대화로 고친 지금 초안)
   - 고유 인덱스 `(provider, dedup_key)`
 - `folder_sync`(계정+폴더별 UIDVALIDITY·마지막 UID), `mail_sync`(1차 유물, folder_sync 로 옮겨짐)
-- `knowledge`(자료 조각+임베딩), `sent_replies`(임시보관함에 저장한 답장+임베딩, 다음 초안의 예시), `important_senders`(주소 또는 @도메인), `discord_messages`(봇 메시지 → 메일 id), `discord_log`(draft_edit/save/reclassify/answer)
+- `knowledge`(자료 조각+임베딩), `sent_replies`(임시보관함에 저장한 답장+임베딩, 다음 초안의 예시), `important_senders`(주소 또는 @도메인), `discord_messages`(봇 메시지 → 메일 id), `discord_log`(draft_edit/save/reclassify/answer), `digest_log`(아침 정리를 보낸 한국 날짜. 표를 처음 만든 12-08 은 보낸 것으로 적힘)
 - 임베딩 4096차원이 pgvector 인덱스 한도를 넘어 **인덱스 없이** 전체 비교한다(데이터가 적어 문제없음)
 
 ## 5. 처리 규칙 (확정된 의사결정)
@@ -93,6 +95,13 @@ app.py(st.navigation: 대시보드 → 이력 → 직접 답장 쓰기(1차)) ·
 - 초안 모양(틀은 코드가 붙임, `compose_draft`/`split_draft`): `안녕하세요, ○○님.`(상대 이름을 모르면 `안녕하세요.`) / `{MY_NAME}입니다.` / 빈 줄 / 본문(Solar, 5문장 이내) / 빈 줄 / `감사합니다.` / `{MY_NAME} 드림.`. 내 이름은 실명이라 코드에 없고 환경 변수 `MY_NAME`(.env, Railway web·worker 변수)에서 읽는다(비우면 소개·서명 줄 생략). 호칭은 Solar 가 고른 이름이 보낸 사람 표시나 본문에 실제로 있을 때만 쓴다. 대화 수정은 본문만 Solar 에 주고 같은 호칭으로 다시 틀을 붙인다. 참고 자료는 상대 요청과 같은 주제일 때만(토너 납품 메일에 견적 규칙의 배송비·유효기간이 끼던 문제). `ask_json` 은 `strict=False` 로 글 안 줄바꿈도 받는다
 
 **Discord**: 사용자 개인 계정 DM 하나(Slack·Teams 는 나중). `DISCORD_USER_ID` 한 사람에게만 응답. 봇 메시지에 Reply 하면 그 메일, 그냥 말하면 가장 최근에 이야기한 메일로 대화. Solar 가 말을 보고 초안 수정 / 저장 / 분류 변경 / 답변 중 하나를 고른다. 봇을 처음 켤 때 있던 메일은 `old` 로 표시해 알리지 않았다. 메시지 모양: 알림 = 휴대폰 미리보기용 한 줄 + Embed(위 `🔴 높음 · 분류`, 제목, 칸: 보낸 사람·계정·기한 `12/09(수) · D-2`·첨부, 알림·결제는 한 줄 브리핑을 본문에) / 브리핑·초안도 Embed. 버튼은 모든 메일 메시지가 `[✉️ 초안 보기 | ✍️ 초안 만들기] [📝 브리핑] [🏷️ 분류 고치기]` 로 같고, `📥 임시보관함에 저장` 은 초안 메시지에서만(초안을 보지 않고 저장하지 않게). 대화로 고친 초안은 위에 `✏️ 바꾼 점` 한 줄. 저장 완료 메시지에는 `📬` 링크 버튼(자동 이동은 불가): Gmail 은 `mailer.drafts_link` 가 초안 Message-ID 로 `#search/rfc822msgid:…` 주소를 만들어 그 초안 한 통을 열고(u/0 = 브라우저의 첫 구글 계정), 네이버는 메일 한 통을 여는 주소 방식이 없어 `DRAFTS_URLS` 의 임시보관함 주소(`https://mail.naver.com/v2/folders/3`)를 연다. Gmail 링크로 그 초안이 열리는 것은 12-07 사용자가 확인함. 웹(1차 화면 저장 뒤, 이력의 저장본)도 같은 링크 버튼. 같은 메일을 여러 번 저장하면 임시보관함에 초안이 여러 통 쌓인다(메일함 메일을 지우는 일이라 자동 삭제하지 않기로 함)
+
+**업무 시간·아침 정리**(12-08, `rules.json` `work_hours`, `worktime.py`)
+- 업무 시간: 평일 08:00~18:00 한국 시각. 주말·한국 공휴일(대체공휴일 포함)·`days_off` 날짜는 쉬는 날. `enabled: false` 면 예전처럼 늘 바로 알림
+- 시간 밖에도 수집·분류·브리핑·초안은 그대로 하고 **알림만 미룬다**(`notify_status='later'`). 알림·결제 중 우선순위 높음(보안 알림·결제 실패)만 시간 밖에도 바로 보냄
+- 아침 정리: 업무일 digest_at(08:00)이 지나면 봇의 `digest_loop`(60초마다 확인)가 한 통 보냄. 범위 = 직전 업무일 18:00 ~ 오늘 08:00(월요일은 금요일 18시부터) + 범위 밖이라도 `later` 인 메일. `digest_log` 로 하루 한 번만, 봇이 8시를 넘겨 켜져도 그날 몫은 보냄. 오늘 몫을 보내기 전까지는 업무 시간이어도 하나씩 알리지 않음
+- 모양: 휴대폰 미리보기 한 줄(`🌅 아침 정리 · 기한 임박 1 · 회신 필요 2`) + Embed(범위·받은 수 → ⏰ 기한 임박(기한 지났거나 영업일 2일 이내) → ✉️ 회신 필요 → 📅 일정·요청 → 🔔 알림·결제(높음) 번호 목록(보낸 사람·기한·초안 있음) → 참고·공유·알림·결제·광고·SNS 건수 → 밤사이 바로 알린 급한 메일 수) + 고르기 메뉴(`ip:pick:0`, 고른 값 = 메일 id, 최대 25통). 고르면 기존 알림 카드와 버튼이 옴. 챙길 메일이 없어도 짧게 보냄
+- 담은 메일은 `digest`(알림 대상) / `none` 으로 표시해 개별 알림을 다시 보내지 않음
 
 **수집·중복 방지**: 네이버 `INBOX, 청구·결제, SNS, 프로모션, 카페, Sent Messages`, Gmail `INBOX, [Gmail]/보낸편지함`. 스팸·휴지통·임시보관함·내게쓴메일함·Gmail 전체보관함은 제외. Gmail 프로모션·소셜은 폴더가 아니라 INBOX 의 표시(X-GM-RAW `category:`)라 신호로만 쓴다. 폴더 이동은 폴더 정보만 고치고 다시 분류하지 않는다. 보낸 메일은 분류하지 않는다. 폴더를 처음 볼 때는 최근 10통만 가져왔다
 
@@ -135,15 +144,13 @@ app.py(st.navigation: 대시보드 → 이력 → 직접 답장 쓰기(1차)) ·
 | 5 | 대시보드·이력 화면, 로그인 공유 | `03da11b` |
 | 6 | 스레드 문제 확인(코드 수정 없음) | `bb17c27` |
 | 7 | UI/UX·출력물 다듬기(Discord Embed·버튼, 브리핑·답장 틀, 사이드바·대시보드·이력, 메일함 링크, 전체 답장) | `f08167c` |
+| 8 | 감시 시간 제약(업무 시간 밖 알림 미룸, 급한 알림·결제만 즉시) + 아침 정리(업무일 08:00, 고르기 메뉴) | 커밋 전 |
 
 시험 결과(12-07): 받은 메일 66통 중 규칙 57 · LLM 9 로 분류, 보낸 메일은 분류 안 됨. Discord 알림은 Gmail 기준 도착 후 약 20초. 대화 수정("유효기간 21일로")·임시보관함 저장·분류 정정 모두 동작
 
 ## 9. 남은 일과 열린 질문
 
-- **다음 작업(2026-12-08 예정): 감시 시간 제약 + 아침 정리**
-  - 감시(watcher) 시간 제약: 업무 시간(또는 내가 정한 "메일 답변 가능 시간")에만 수집·분류·생성·Discord 알림을 돌린다. 시간 밖에 온 메일은 바로 알리지 않는다
-  - 아침 정리: 매일 오전 8시에 전날 오후 6시 ~ 당일 오전 8시에 받은 메일을 한 번에 훑어 정리해 Discord 로 보낸다(분류·우선순위별로 묶은 요약, 회신 필요·기한 임박 먼저)
-  - 정할 것: 업무 시간 값(예: 평일 08~18시)과 주말·공휴일 처리, 시간 밖에도 수집·분류는 하고 알림만 미룰지(밤사이 메일을 아침 정리에 바로 쓸 수 있음) 아니면 접속 자체를 멈출지, 시간 밖의 우선순위 높음(보안 알림·결제 실패)은 바로 알릴지, 아침 정리 뒤 같은 메일을 개별 알림으로 또 보낼지, 시간 값을 어디에 둘지(rules.json 처럼 설정 파일 또는 Railway 변수). 시각은 한국 시각(Railway 서버는 UTC)
+- **8단계 확인할 것**: 실제 아침 정리는 12-09(수) 08:00 이 처음(12-08 은 표를 만들며 보낸 것으로 적음). 18시 뒤 시험 메일이 `later` 로 미뤄지는지, 아침 정리 메뉴로 고른 메일 카드·버튼이 동작하는지 확인. 모양은 12-08 [미리보기] DM 으로만 봄
 
 - UI/UX 작업에서 고르지 않은 안(나중 후보): Discord 저장 완료·분류 정정 안내 자세히(계정·제목·몇 번째 저장, 우선순위 전→후), 오류 안내 구분, 같은 메일 알림이 두 번 온 일(id 90, 4단계 시험 중) 원인 확인, 한 줄·3줄 브리핑 모양 통일, 대화 수정 범위 제한, 1차 화면 정리(광고·SNS 숨기기, 개발자용 안내 문구)
 - 네 칸·3줄 브리핑은 DB 에 실제 예가 아직 없다(첨부를 붙인 가짜 값으로만 확인). 첨부 있는 시험 메일로 한 번 확인할 것
