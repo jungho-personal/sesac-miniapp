@@ -106,6 +106,19 @@ CHAT_PROMPT = (
     "'지금 답장 초안'은 본문만 주어진다. 인사, 내 소개, 맺음, 서명은 프로그램이 정해진 틀로 붙이므로 '초안'에도 본문만 쓰고, "
     "문단은 빈 줄(\\n\\n)로 나눈다. 존댓말로 쓴다."
 )
+RULE_PROMPT = (
+    "너는 사용자가 자연어로 적은 메일 알림 규칙을 칸으로 바꾸는 도우미다. JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
+    '형식: {"보낸 사람": "보낸 주소·도메인·이름에 들어 있을 글자, 없으면 빈 글", '
+    '"제목 낱말": "제목에 들어 있을 글자 하나, 없으면 빈 글", "행동": "알림 받기" 또는 "알림 끄기", '
+    '"확인": "사용자가 다시 볼 한 문장, 규칙을 바꿀 수 없으면 그 이유"}\n'
+    "프로그램은 보낸 사람과 제목 낱말을 '그 글자가 들어 있는지'로만 맞춰 본다(둘 다 적으면 둘 다 맞아야 함). "
+    "그러므로 사용자가 말한 회사·서비스 이름이나 주소를 짧고 정확하게 옮기고, 사용자가 말하지 않은 조건은 더하지 않는다. "
+    "'알려 줘', '받고 싶어', '놓치지 않게'는 알림 받기, '알리지 마', '끄기', '필요 없어'는 알림 끄기다. "
+    "예: '네이버 웹툰 결제는 알리지 마' → 보낸 사람 '네이버 웹툰', 제목 낱말 '결제', 행동 알림 끄기. "
+    "'페이팔 메일 중 영수증은 알려 줘' → 보낸 사람 '페이팔', 제목 낱말 '영수증', 행동 알림 받기. "
+    "'wallstreetenglish 메일은 다 알려 줘' → 보낸 사람 'wallstreetenglish', 제목 낱말 빈 글, 행동 알림 받기. "
+    "보낸 사람과 제목 낱말이 모두 비면 안 된다. 알림 규칙이 아닌 말이면 둘 다 빈 글로 두고 확인에 이유를 적는다."
+)
 MODEL = "solar-mini-4-5"
 TEMPERATURE = 0.3  # 낮을수록 같은 입력에 비슷한 답이 나옵니다
 MAX_TOKENS = 2000  # 답 길이의 상한(토큰 수). 작으면 답이 중간에 잘립니다
@@ -246,7 +259,12 @@ def generate(mail):
     # 분류가 끝난 메일 한 통 → 브리핑과 (필요하면) 답장 초안. db.save_generated 가 그대로 저장합니다
     #   회신 필요: 브리핑 + 초안 항상 / 일정·요청: 브리핑 + 답장이 필요할 때만 초안
     #   참고·공유: 3줄 요약(분류 때 LLM 이 만든 요약이 있으면 다시 부르지 않음) / 알림·결제: 한 줄
+    #   광고·SNS: 없음(내 알림 규칙으로 알림 받기면 한 줄)
+    import notify_rules
+
     kind = briefing_kind(mail)
+    if kind == "none" and notify_rules.decide(mail)[0] == "notify":
+        kind = "oneline"  # 광고·SNS 라도 내 규칙으로 알림 받기로 한 메일은 알림 카드에 붙일 한 줄 브리핑을 만듭니다
     result = {"형식": kind, "브리핑": "", "초안": "", "초안 방향": "", "자료": []}
     if kind == "none":
         return result
@@ -258,6 +276,18 @@ def generate(mail):
     if mail["category"] == "회신 필요" or (mail["category"] == "일정·요청" and asks_reply):
         result.update(auto_draft(mail))
     return result
+
+
+def parse_rule(text):
+    # 자연어 알림 규칙 → {"sender", "subject", "action"(notify/mute), "note"}. 규칙을 저장할 때 한 번만 부릅니다
+    data = ask_json(RULE_PROMPT, text.strip(), "알림 규칙 바꾸기")
+    action = {"알림 받기": "notify", "알림 끄기": "mute"}.get(str(data.get("행동", "")).strip())
+    sender = str(data.get("보낸 사람") or "").strip()
+    subject = str(data.get("제목 낱말") or "").strip()
+    note = str(data.get("확인") or "").strip()
+    if not action or not (sender or subject):
+        raise ValueError(note or "알림 규칙으로 바꾸지 못했습니다")
+    return {"sender": sender, "subject": subject, "action": action, "note": note}
 
 
 def auto_draft(mail):

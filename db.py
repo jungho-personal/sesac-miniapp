@@ -165,6 +165,20 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- 내 알림 규칙: 보낸 사람(주소·이름에 포함)과 제목 낱말(포함)이 맞으면 알림 받기(notify) / 끄기(mute).
+-- 분류·우선순위는 바꾸지 않고 Discord 알림 여부만 바꿉니다. 알림 규칙 화면에서 추가·삭제합니다(주소가 들어가 DB 에만 둠)
+CREATE TABLE IF NOT EXISTS {SCHEMA}.notify_rules (
+    id         bigserial PRIMARY KEY,
+    sender     text NOT NULL DEFAULT '',
+    subject    text NOT NULL DEFAULT '',
+    action     text NOT NULL,  -- notify / mute
+    memo       text NOT NULL DEFAULT '',  -- 자연어로 적었을 때 그 문장
+    enabled    boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+-- 알림을 보내거나 끈 까닭이 내 규칙이면 그 규칙 설명(이력 화면에 보여 줌)
+ALTER TABLE {SCHEMA}.mails ADD COLUMN IF NOT EXISTS notify_rule text;
+
 -- 중요 발신자(주소 또는 @도메인). 대시보드에서 추가·삭제합니다. 저장소에는 올리지 않고 DB 에만 둡니다
 CREATE TABLE IF NOT EXISTS {SCHEMA}.important_senders (
     pattern    text PRIMARY KEY,
@@ -462,12 +476,58 @@ def pending_notifications(limit=10):
         ).fetchall()
 
 
-def set_notify(mail_id, status):
+def set_notify(mail_id, status, rule=None):
+    # rule: 알림 여부를 정한 내 규칙 설명(없으면 그대로 둠)
     with connect() as conn:
         conn.execute(
-            f"UPDATE {SCHEMA}.mails SET notify_status = %s, notified_at = CASE WHEN %s = 'sent' THEN now() END WHERE id = %s",
-            (status, status, mail_id),
+            f"""UPDATE {SCHEMA}.mails SET notify_status = %s, notified_at = CASE WHEN %s = 'sent' THEN now() END,
+                notify_rule = COALESCE(%s, notify_rule) WHERE id = %s""",
+            (status, status, rule, mail_id),
         )
+
+
+# ---------- 내 알림 규칙 ----------
+
+
+def list_notify_rules(enabled_only=False):
+    with connect() as conn:
+        where = "WHERE enabled" if enabled_only else ""
+        return conn.execute(f"SELECT * FROM {SCHEMA}.notify_rules {where} ORDER BY id").fetchall()
+
+
+def add_notify_rule(sender, subject, action, memo=""):
+    sender, subject = sender.strip(), subject.strip()
+    if not sender and not subject:
+        raise ValueError("보낸 사람이나 제목 낱말 중 하나는 적어야 합니다")
+    if action not in ("notify", "mute"):
+        raise ValueError("행동은 notify 또는 mute 입니다")
+    with connect() as conn:
+        return conn.execute(
+            f"""INSERT INTO {SCHEMA}.notify_rules (sender, subject, action, memo) VALUES (%s, %s, %s, %s)
+                RETURNING id""",
+            (sender, subject, action, memo.strip()),
+        ).fetchone()["id"]
+
+
+def set_notify_rule_enabled(rule_id, enabled):
+    with connect() as conn:
+        conn.execute(f"UPDATE {SCHEMA}.notify_rules SET enabled = %s WHERE id = %s", (enabled, rule_id))
+
+
+def delete_notify_rule(rule_id):
+    with connect() as conn:
+        conn.execute(f"DELETE FROM {SCHEMA}.notify_rules WHERE id = %s", (rule_id,))
+
+
+def recent_received(days=30):
+    # 규칙을 저장하기 전에 "어떤 메일이 걸리는지" 보여 줄 최근 받은 메일
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT id, sender, sender_address, subject, category, priority, received_at FROM {SCHEMA}.mails
+                WHERE direction <> 'sent' AND received_at >= now() - make_interval(days => %s)
+                ORDER BY received_at DESC""",
+            (days,),
+        ).fetchall()
 
 
 def digest_mails(start, end):
@@ -588,7 +648,7 @@ def mails_between(start, end, providers=None):
 def history_mails(start, end, providers=None, categories=None, keyword="", limit=300):
     # 이력 화면 목록: 기간 안의 받은 메일과 답장 여부, Discord 에서 한 일 수
     sql = f"""SELECT m.id, m.provider, m.received_at, m.sender, m.sender_address, m.subject, m.category, m.priority,
-                     m.classified_by, m.notify_status,
+                     m.classified_by, m.notify_status, m.notify_rule,
                      EXISTS (SELECT 1 FROM {SCHEMA}.mails s WHERE {REPLY_MATCH_SQL}) AS replied,
                      (SELECT count(*) FROM {SCHEMA}.discord_log l WHERE l.mail_id = m.id) AS discord_actions
               FROM {SCHEMA}.mails m

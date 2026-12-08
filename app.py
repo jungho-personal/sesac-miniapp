@@ -251,5 +251,6 @@ login()  # 로그인 전에는 메뉴도 보이지 않습니다
 st.navigation([
     st.Page("pages/1_대시보드.py", title="대시보드", icon="📊", default=True),
     st.Page("pages/2_이력.py", title="이력", icon="🗂️"),
+    st.Page("pages/3_알림_규칙.py", title="알림 규칙", icon="🔔"),
     st.Page(inbox_page, title="직접 답장 쓰기(1차)", icon="✍️", url_path="reply"),
 ]).run()

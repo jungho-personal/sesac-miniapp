@@ -2,6 +2,7 @@
 # 실행: 감시 프로그램(watcher.py)이 DISCORD_BOT_TOKEN 이 있으면 함께 띄웁니다(Railway worker).
 #       uv run python discord_bot.py  (봇만 따로 띄웁니다. 시험용)
 # - 알림 대상: 회신 필요, 일정·요청, 알림·결제 중 우선순위 높음. 나머지는 보내지 않습니다
+#   단, 내 알림 규칙(notify_rules.py, 알림 규칙 화면)에 걸리면 그 규칙(알림 받기 / 끄기)을 먼저 따릅니다
 # - 메시지 모양: 알림·브리핑·초안은 Embed(우선순위 색 띠). 보낸 사람은 이름만(없으면 메일 아이디)
 # - 버튼: 초안 보기(또는 초안 만들기) / 브리핑 / 분류 고치기. 임시보관함에 저장은 초안 메시지에만 둡니다
 # - 대화: 봇 메시지에 답장(Reply)으로 말하면 그 메일, 그냥 말하면 가장 최근에 이야기한 메일을 두고
@@ -24,6 +25,7 @@ import assistant  # noqa: E402
 import classifier  # noqa: E402
 import db  # noqa: E402
 import mailer  # noqa: E402
+import notify_rules  # noqa: E402
 import worktime  # noqa: E402
 
 NOTIFY_SECONDS = 15  # 알림 보낼 메일을 DB 에서 확인하는 간격
@@ -43,9 +45,17 @@ def log(message):
     print(f"[Discord] {message}", flush=True)
 
 
-def should_notify(mail):
+def notify_decision(mail):
+    # (알릴지, 내 규칙 설명). 내 알림 규칙(notify_rules)이 먼저, 걸리는 규칙이 없으면 분류·우선순위 기준
+    action, rule = notify_rules.decide(mail)
+    if action:
+        return action == "notify", rule
     category = mail.get("category")
-    return category in NOTIFY_CATEGORIES or (category in NOTIFY_HIGH_ONLY and mail.get("priority") == "높음")
+    return category in NOTIFY_CATEGORIES or (category in NOTIFY_HIGH_ONLY and mail.get("priority") == "높음"), None
+
+
+def should_notify(mail):
+    return notify_decision(mail)[0]
 
 
 def account_name(mail):
@@ -312,12 +322,15 @@ class InboxPilotBot(discord.Client):
             return
         work_time = await asyncio.to_thread(worktime.is_work_time) and not await asyncio.to_thread(digest_pending)
         for mail in mails:
-            if not should_notify(mail):
-                await asyncio.to_thread(db.set_notify, mail["id"], "none")
+            notify, rule = await asyncio.to_thread(notify_decision, mail)
+            if not notify:
+                await asyncio.to_thread(db.set_notify, mail["id"], "none", rule)
+                if rule:
+                    log(f"{rule} → 알리지 않음: {mail['subject']}")
                 continue
             if not work_time and not worktime.is_urgent(mail):
                 # 업무 시간 밖: 알림을 미뤄 아침 정리에 넣습니다(보안 알림·결제 실패만 바로 보냄)
-                await asyncio.to_thread(db.set_notify, mail["id"], "later")
+                await asyncio.to_thread(db.set_notify, mail["id"], "later", rule)
                 log(f"업무 시간 밖이라 아침 정리로 미룸: {mail['category']} / {mail['subject']}")
                 continue
             try:
@@ -325,8 +338,8 @@ class InboxPilotBot(discord.Client):
             except discord.HTTPException as error:
                 log(f"알림 보내기 실패(다음에 다시 시도): {error}")
                 return
-            await asyncio.to_thread(db.set_notify, mail["id"], "sent")
-            log(f"알림 보냄: {mail['category']} / {mail['priority']} / {mail['subject']}")
+            await asyncio.to_thread(db.set_notify, mail["id"], "sent", rule)
+            log(f"알림 보냄{' (' + rule + ')' if rule else ''}: {mail['category']} / {mail['priority']} / {mail['subject']}")
 
     @notify_loop.before_loop
     async def before_notify(self):
@@ -343,7 +356,7 @@ class InboxPilotBot(discord.Client):
                 return
             start, end = await asyncio.to_thread(worktime.digest_window, day)
             mails = await asyncio.to_thread(db.digest_mails, start, end)
-            digest = build_digest(mails, day, start, end)
+            digest = await asyncio.to_thread(build_digest, mails, day, start, end)  # 내 규칙을 DB 에서 읽음
             extra = {"view": digest["view"]} if digest["view"] else {}
             await self.owner.send(digest["text"], embed=digest["embed"], **extra)
         except Exception as error:  # noqa: BLE001 - DB·Discord 가 잠깐 끊겨도 다음 확인 때 다시 보냅니다

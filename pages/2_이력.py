@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 import classifier
 import db
 import mailer
+import notify_rules
 from assistant import KST, kst_text
 from auth import login
 
@@ -21,7 +22,7 @@ login()
 JUDGE_NAMES = {"rule": "규칙", "llm": "LLM", "user": "직접 고침"}
 KIND_NAMES = {"detail": "네 칸", "normal": "5~10줄", "summary": "3줄 요약", "oneline": "한 줄", "none": "만들지 않음"}
 ACTION_NAMES = {"draft_edit": "초안 수정", "save": "임시보관함 저장", "reclassify": "분류 정정", "answer": "질문 답변"}
-NOTIFY_NAMES = {"sent": "보냄", "none": "대상 아님", "old": "봇 이전 메일"}
+NOTIFY_NAMES = {"sent": "보냄", "none": "대상 아님", "old": "봇 이전 메일", "later": "아침 정리 대기", "digest": "아침 정리"}
 PRIORITY_MARK = {"높음": "🔴", "보통": "🟡", "낮음": "⚪"}
 MARKDOWN_CHARS = re.compile(r"([\\`*_{}\[\]<>#|~$])")
 
@@ -58,6 +59,7 @@ table = [
     {"우선순위": f"{PRIORITY_MARK.get(r['priority'], '')} {r['priority'] or '-'}", "분류": r["category"] or "분류 중",
      "받은 시각": kst_text(r["received_at"])[5:], "보낸 사람": mailer.display_sender(r["sender"], r["sender_address"]),
      "제목": r["subject"], "Discord": NOTIFY_NAMES.get(r["notify_status"], "대기")
+     + (" · 내 규칙" if r.get("notify_rule") else "")
      + (f" · {r['discord_actions']}번" if r["discord_actions"] else ""),
      "답장": "보냄" if r["replied"] else "-", "계정": mailer.PROVIDER_NAMES[r["provider"]],
      "판단": JUDGE_NAMES.get(r["classified_by"], "-")}
@@ -75,6 +77,16 @@ st.subheader(mail["subject"])
 st.caption(f"{PRIORITY_MARK.get(mail['priority'], '')} {mail['priority'] or '-'} · {mail['category'] or '분류 중'} · "
            f"{mailer.PROVIDER_NAMES[mail['provider']]} · {kst_text(mail['received_at'])} · "
            f"보낸 사람 {mailer.display_sender(mail['sender'], mail['sender_address'])} · 폴더 {mail['folder']}")
+
+# 이 메일의 보낸 주소로 내 알림 규칙을 바로 만듭니다(분류는 그대로, 새로 온 메일부터 적용)
+address = (mail["sender_address"] or "").strip().lower()
+if address:
+    rule_on, rule_off, rule_note = st.columns([1, 1, 3], vertical_alignment="center")
+    for column, action, label in ((rule_on, "notify", "🔔 이 보낸 사람 알림 받기"), (rule_off, "mute", "🔕 이 보낸 사람 알림 끄기")):
+        if column.button(label, key=f"rule_{action}_{mail['id']}", width="stretch"):
+            db.add_notify_rule(address, "", action, f"이력 화면에서 '{mail['subject'][:40]}' 메일로 만듦")
+            st.toast(f"{notify_rules.ACTION_NAMES[action]} 규칙을 저장했습니다. 알림 규칙 화면에서 고칠 수 있습니다.", icon="✅")
+    rule_note.caption("보낸 주소가 같은 메일에 새로 온 메일부터 적용됩니다. 제목 조건은 알림 규칙 화면에서 더합니다.")
 
 logs = db.discord_history(mail["id"])
 saved = db.saved_drafts(mail["id"])
@@ -107,6 +119,8 @@ with tab_why:
     if mail["deadline"] or mail["requested_action"]:
         st.write(f"기한: {mail['deadline'] or '없음'} · 요구 행동: {mail['requested_action'] or '-'}")
     st.write(f"근거: {mail['reason'] or '-'}")
+    if mail["notify_rule"]:
+        st.write(f"Discord 알림: {NOTIFY_NAMES.get(mail['notify_status'], '대기')} ({mail['notify_rule']})")
     if mail["attachments"]:
         st.write("첨부파일: " + ", ".join(mail["attachments"]))
     if mail["rule_hits"]:
