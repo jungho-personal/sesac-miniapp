@@ -12,6 +12,18 @@
       "runtimeExecutable": "uv",
       "runtimeArgs": ["run", "streamlit", "run", "app.py", "--server.headless", "true", "--server.port", "8502"],
       "port": 8502
+    },
+    {
+      "name": "presentation",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "-m", "http.server", "8510", "--directory", "presentation"],
+      "port": 8510
+    },
+    {
+      "name": "kjh-web-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "../kjh-web-prj/frontend", "run", "dev", "--", "--port", "5180", "--strictPort"],
+      "port": 5180
     }
   ]
 }

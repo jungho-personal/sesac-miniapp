@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>InboxPilot 소개 · 모션그래픽 원본</title>
+<!--
+  InboxPilot 소개 15초 모션그래픽의 원본입니다.
+  - 그냥 열면 15초를 반복 재생합니다.
+  - ?t=3.5 처럼 열면 그 시점의 한 장면에서 멈춥니다.
+  - 영상(inboxpilot-intro.mp4)은 이 페이지를 1/60초마다 render(t) 로 그려 찍은 장면을 이어 만들었습니다.
+  모든 움직임은 시간 t 하나로 계산하므로 몇 번을 찍어도 같은 영상이 나옵니다.
+-->
+<style>
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansLight.woff') format('woff'); font-weight: 300; }
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansMedium.woff') format('woff'); font-weight: 500; }
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff') format('woff'); font-weight: 700; }
+:root { --bg: #0f0f11; --fg: #f1f1ef; --dim: #5d5d63; --line: #3a3a40; --acc: #ff5b35; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #000; overflow: hidden; }
+body { word-break: keep-all; }
+#stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); overflow: hidden; font-family: 'GMarketSans', sans-serif; color: var(--fg); transform-origin: 0 0; }
+.abs { position: absolute; }
+.mono { font-family: Consolas, 'Courier New', monospace; letter-spacing: 2px; }
+#grid { position: absolute; inset: -80px; background-image: radial-gradient(#2a2a2f 1.6px, transparent 1.8px); background-size: 40px 40px; }
+svg { position: absolute; left: 0; top: 0; overflow: visible; }
+#cam { position: absolute; inset: 0; transform-origin: 960px 540px; }
+.scene { position: absolute; inset: 0; display: none; }
+/* HUD */
+.corner { position: absolute; width: 34px; height: 34px; border-color: #8a8a90; border-style: solid; border-width: 0; }
+.hud { font-size: 17px; color: #d8d8d8; }
+.hud b { color: #fff; font-weight: 700; }
+.hud .g { color: #8a8a90; }
+.sq { display: inline-block; width: 15px; height: 15px; border: 2px solid #d8d8d8; margin-right: 5px; vertical-align: -2px; }
+.sq.on { background: #d8d8d8; }
+#flash { position: absolute; inset: 0; pointer-events: none; }
+/* 장면 글자 */
+.word { position: absolute; left: 0; right: 0; text-align: center; font-weight: 700; white-space: nowrap; }
+.card { position: absolute; border-radius: 6px; }
+.mrow { position: absolute; width: 440px; height: 66px; border: 2px solid #2d2d33; background: #17171b; border-radius: 6px; display: flex; align-items: center; gap: 14px; padding: 0 18px; font-size: 22px; color: #8d8d93; white-space: nowrap; }
+.mrow i { width: 26px; height: 18px; border: 2px solid #55555c; flex: none; }
+.mrow.hot { border-color: var(--acc); color: #fff; background: #241612; }
+.mrow.hot i { border-color: var(--acc); background: var(--acc); }
+.chip { position: absolute; top: 0; font-size: 24px; border: 2px solid #55555c; padding: 12px 20px 9px; border-radius: 40px; color: #dcdcdc; white-space: nowrap; }
+.lane-l { position: absolute; font-size: 25px; font-weight: 500; white-space: nowrap; }
+.btn { display: inline-block; font-size: 21px; padding: 11px 18px 8px; border-radius: 6px; background: #3b3c42; color: #fff; margin-right: 10px; font-weight: 500; }
+.btn.pri { background: var(--acc); }
+.stat { position: absolute; left: 0; right: 0; display: flex; align-items: baseline; justify-content: center; gap: 34px; white-space: nowrap; }
+.stat b { font-size: 190px; font-weight: 700; color: var(--fg); letter-spacing: -4px; }
+.stat span { font-size: 40px; font-weight: 500; color: #cfcfcf; }
+.stat span em { font-style: normal; color: var(--acc); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+  <svg id="bg" width="1920" height="1080" viewBox="0 0 1920 1080">
+    <circle id="bigC" cx="960" cy="540" r="500" fill="none" stroke="#2f2f35" stroke-width="3"/>
+    <circle id="tickC" cx="960" cy="540" r="455" fill="none" stroke="#2a2a30" stroke-width="10" stroke-dasharray="2 22"/>
+    <circle id="innerC" cx="960" cy="540" r="190" fill="none" stroke="#2f2f35" stroke-width="1.5"/>
+  </svg>
+
+  <div id="cam">
+    <!-- S1 신호: 점 → 빛살 → 봉투 → 종이비행기 -->
+    <div class="scene" id="s1">
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+        <g id="rays"></g>
+        <circle id="dot" cx="960" cy="540" r="16" fill="var(--acc)"/>
+        <g id="env" transform="translate(960 540)">
+          <rect id="envBox" x="-150" y="-100" width="300" height="200" fill="none" stroke="#f1f1ef" stroke-width="10" stroke-linejoin="round" pathLength="1"/>
+          <path id="envFlap" d="M-150 -100 L0 20 L150 -100" fill="none" stroke="#f1f1ef" stroke-width="10" stroke-linejoin="round" pathLength="1"/>
+        </g>
+        <path id="trail" d="M1010 470 C 1150 330, 1300 430, 1520 200" fill="none" stroke="var(--acc)" stroke-width="5" stroke-dasharray="14 14" pathLength="1000"/>
+        <g id="plane"><path d="M-60 10 L60 -40 L20 60 L5 25 Z" fill="var(--acc)"/><path d="M-60 10 L5 25 L60 -40 Z" fill="#ff8a6b"/></g>
+      </svg>
+    </div>
+
+    <!-- S2 소음: 쏟아지는 메일, 묻히는 한 통 -->
+    <div class="scene" id="s2">
+      <div id="feed"></div>
+      <div id="s2words"></div>
+    </div>
+
+    <!-- S3 이름 -->
+    <div class="scene" id="s3">
+      <div id="title" class="word" style="top:330px;font-size:232px;font-style:italic;letter-spacing:-6px"></div>
+      <div id="tbar" class="abs" style="left:430px;top:612px;width:1060px;height:14px;background:var(--acc);transform-origin:0 50%"></div>
+      <div id="tsub" class="word" style="top:664px;font-size:50px;font-weight:500;color:#e6e6e6"></div>
+      <div id="chips" class="abs" style="left:0;right:0;top:770px;height:60px"></div>
+    </div>
+
+    <!-- S4 분류: 규칙 먼저 -->
+    <div class="scene" id="s4">
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+        <line id="gate" x1="760" y1="290" x2="760" y2="830" stroke="#f1f1ef" stroke-width="4"/>
+        <circle id="solar" cx="760" cy="190" r="52" fill="none" stroke="var(--acc)" stroke-width="5"/>
+        <g id="lanes"></g>
+        <g id="parts"></g>
+      </svg>
+      <div class="abs mono" id="gateLab" style="left:700px;top:842px;width:120px;text-align:center;font-size:18px;color:#cfcfcf">RULES<br>FIRST</div>
+      <div class="abs" id="solarLab" style="left:700px;top:176px;width:120px;text-align:center;font-size:24px;font-weight:700;color:var(--acc)">Solar</div>
+      <div id="laneLabs"></div>
+      <div class="abs mono" id="cnt" style="left:120px;top:170px;font-size:30px;line-height:1.6"></div>
+      <div class="abs" id="big86" style="left:0;top:330px;width:900px;text-align:center"></div>
+    </div>
+
+    <!-- S5 알림과 초안 -->
+    <div class="scene" id="s5">
+      <div class="card" id="alert" style="left:140px;top:300px;width:780px;height:330px;background:#232428;border-left:12px solid var(--acc);padding:34px 40px">
+        <div style="font-size:30px;font-weight:700;color:#fff"><span style="color:var(--acc)">●</span> 높음 · 회신 필요</div>
+        <div style="font-size:27px;margin-top:20px;color:#e9e9e9;font-weight:500">한빛상사 · A4 복사용지 200박스 견적 요청</div>
+        <div style="font-size:25px;margin-top:12px;color:#b9b9bf">기한 12/10(목) · <b style="color:var(--acc)">D-2</b></div>
+        <div style="margin-top:30px"><span class="btn pri" id="draftBtn">초안 보기</span><span class="btn">브리핑</span><span class="btn">분류 고치기</span></div>
+      </div>
+      <div class="abs" id="ripple" style="width:40px;height:40px;border-radius:50%;border:4px solid #fff"></div>
+      <div class="card" id="draft" style="left:990px;top:250px;width:800px;height:430px;background:#1b1c20;border:2px solid #3a3b42;padding:34px 40px">
+        <div class="mono" style="font-size:17px;color:#8a8a90">DRAFT · 답장 초안</div>
+        <div id="draftTxt" style="font-size:31px;line-height:1.6;margin-top:18px;font-weight:500;color:#f1f1ef;white-space:pre-wrap"></div>
+      </div>
+      <div class="abs" id="bubble" style="left:1330px;top:720px;background:#fff;color:#111;font-size:32px;font-weight:700;padding:20px 28px 16px;border-radius:30px 30px 6px 30px;white-space:nowrap">유효기간 21일로</div>
+    </div>
+
+    <!-- S6 임시보관함 + 숫자 -->
+    <div class="scene" id="s6">
+      <div class="abs" id="bubble2" style="left:1260px;top:250px;background:#fff;color:#111;font-size:34px;font-weight:700;padding:20px 30px 16px;border-radius:30px 30px 6px 30px;white-space:nowrap">저장해 줘</div>
+      <div class="card" id="mini" style="left:760px;top:330px;width:400px;height:220px;background:#1b1c20;border:2px solid #3a3b42"></div>
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+        <g id="folder" transform="translate(960 560)">
+          <path d="M-170 -110 h110 l30 34 h200 v196 h-340 z" fill="none" stroke="#f1f1ef" stroke-width="9" stroke-linejoin="round"/>
+          <path d="M-170 -30 h340" stroke="#f1f1ef" stroke-width="9"/>
+        </g>
+      </svg>
+      <div class="abs" id="reTag" style="left:1050px;top:400px;background:var(--acc);color:#fff;font-size:44px;font-weight:700;padding:12px 22px 8px;border-radius:6px">Re:</div>
+      <div class="word" id="folderLab" style="top:740px;font-size:46px">임시보관함까지만. <span style="color:var(--acc)">보내기는 사람이.</span></div>
+      <div id="stats"></div>
+    </div>
+
+    <!-- S7 마무리 -->
+    <div class="scene" id="s7">
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+        <g id="rays2"></g>
+        <circle id="ring1" cx="960" cy="540" r="10" fill="none" stroke="var(--acc)" stroke-width="4"/>
+        <circle id="ring2" cx="960" cy="540" r="10" fill="none" stroke="#f1f1ef" stroke-width="2"/>
+        <g id="logo" transform="translate(960 400)">
+          <rect x="-90" y="-60" width="180" height="120" fill="#0f0f11" stroke="#f1f1ef" stroke-width="8" stroke-linejoin="round"/>
+          <path d="M-90 -60 L0 12 L90 -60" fill="none" stroke="#f1f1ef" stroke-width="8" stroke-linejoin="round"/>
+          <g transform="translate(110 -80) scale(.75)"><path d="M-60 10 L60 -40 L20 60 L5 25 Z" fill="var(--acc)"/><path d="M-60 10 L5 25 L60 -40 Z" fill="#ff8a6b"/></g>
+        </g>
+      </svg>
+      <div class="word" id="endTitle" style="top:520px;font-size:150px;font-style:italic;letter-spacing:-4px">InboxPilot</div>
+      <div class="word mono" id="endSub" style="top:705px;font-size:30px;color:#cfcfcf;letter-spacing:10px;font-weight:400">MAIL, BEFORE THE INBOX</div>
+      <div class="word" id="endKo" style="top:765px;font-size:34px;font-weight:500;color:var(--acc)">메일함을 열기 전에, 할 일부터</div>
+    </div>
+  </div>
+
+  <!-- HUD: 레퍼런스의 모션 릴 화면 틀 -->
+  <div class="corner" style="left:44px;top:40px;border-left-width:3px;border-top-width:3px"></div>
+  <div class="corner" style="right:44px;top:40px;border-right-width:3px;border-top-width:3px"></div>
+  <div class="corner" style="left:44px;bottom:40px;border-left-width:3px;border-bottom-width:3px"></div>
+  <div class="corner" style="right:44px;bottom:40px;border-right-width:3px;border-bottom-width:3px"></div>
+  <div class="abs hud mono" style="left:84px;top:66px"><b>INBOXPILOT</b><span class="g">&nbsp;&nbsp;&nbsp;MOTION REEL — 2026</span></div>
+  <div class="abs hud mono" id="sec" style="right:84px;top:66px;text-align:right"></div>
+  <div class="abs hud mono" style="left:84px;bottom:66px"><b id="tc">00:00:00:00</b><span class="g">&nbsp;&nbsp;&nbsp;&nbsp;60 FPS</span></div>
+  <div class="abs hud mono" style="right:84px;bottom:66px;text-align:right"><span class="g">120 BPM&nbsp;&nbsp;&nbsp;</span><span id="beats"></span>&nbsp;<b id="bar">BAR 1/8</b></div>
+  <div class="abs" style="left:84px;right:84px;bottom:52px;height:2px;background:#2c2c31"><div id="prog" style="height:100%;background:var(--acc);width:0"></div></div>
+  <div id="flash"></div>
+</div>
+
+<script>
+(() => {
+  const D = 15, FPS = 60;
+  const $ = id => document.getElementById(id);
+  const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const seg = (t, a, b) => cl((t - a) / (b - a));
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const oExpo = x => x >= 1 ? 1 : 1 - Math.pow(2, -10 * x);
+  const oBack = x => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const oCubic = x => 1 - Math.pow(1 - x, 3);
+  const iCubic = x => x * x * x;
+  const ioCubic = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  const hash = i => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const decay = (t, h, k) => t < h ? 0 : Math.exp(-(t - h) * k);
+  const ns = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+  const css = (el, o) => { for (const k in o) el.style[k] = o[k]; };
+
+  const SCENES = [
+    ['s1', 0, 2.0, '01 — SIGNAL'], ['s2', 2.0, 4.0, '02 — NOISE'], ['s3', 4.0, 6.0, '03 — IDENTITY'],
+    ['s4', 6.0, 8.5, '04 — RULES FIRST'], ['s5', 8.5, 11.0, '05 — ALERT & DRAFT'], ['s6', 11.0, 13.0, '06 — DRAFTS ONLY'], ['s7', 13.0, 15.01, '07 — INBOXPILOT'],
+  ];
+  const CUTS = [2.0, 4.0, 6.0, 8.5, 11.0, 13.0];
+  const HITS = [0.12, 2.0, 2.5, 3.0, 3.25, 3.5, 4.0, 4.55, 6.0, 8.0, 8.5, 9.3, 10.5, 11.0, 11.6, 12.0, 12.4, 12.8, 13.0, 13.5, 14.0];
+
+  /* ---------- 미리 만들어 두는 요소 ---------- */
+  // S1 빛살
+  const rays = [];
+  for (let i = 0; i < 16; i++) rays.push(mk('line', { x1: 960, y1: 540, x2: 960, y2: 540, stroke: i % 2 ? '#f1f1ef' : '#ff5b35', 'stroke-width': i % 2 ? 4 : 9, 'stroke-linecap': 'round' }, $('rays')));
+  const rays2 = [];
+  for (let i = 0; i < 24; i++) rays2.push(mk('line', { x1: 960, y1: 540, x2: 960, y2: 540, stroke: i % 3 ? '#f1f1ef' : '#ff5b35', 'stroke-width': i % 3 ? 3 : 7, 'stroke-linecap': 'round' }, $('rays2')));
+
+  // S2 메일 목록
+  const SUBJ = ['(광고) 연말 특가 마지막 날', '결제 완료 안내', '카페 새 글 알림', '뉴스레터 12월호', '배송이 시작되었습니다', '[이벤트] 쿠폰이 도착했어요', '보안 알림: 새 기기 로그인', 'SNS 새 댓글 3개', '구독 갱신 안내', '(광고) 오늘만 할인', '포인트 적립 안내', '약관 개정 안내'];
+  const feed = $('feed'), rows = [];
+  const COLS = [150, 740, 1330];
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 16; r++) {
+    const d = document.createElement('div');
+    const hot = c === 1 && r === 6;
+    d.className = 'mrow' + (hot ? ' hot' : '');
+    d.innerHTML = `<i></i>${hot ? '견적 회신 부탁드립니다 · 12/10(목)' : SUBJ[(c * 5 + r * 7) % SUBJ.length]}`;
+    feed.appendChild(d); rows.push({ d, c, r, hot });
+  }
+  const WORDS = [['광고', 2.0], ['결제', 2.5], ['알림', 3.0], ['뉴스레터', 3.25]];
+  const s2w = $('s2words');
+  const wordEls = WORDS.map(([w], i) => { const d = document.createElement('div'); d.className = 'word'; d.textContent = w; css(d, { top: '380px', fontSize: '250px' }); s2w.appendChild(d); return d; });
+  const buried = document.createElement('div'); buried.className = 'word';
+  buried.innerHTML = '그 사이, 회신할 메일이 <span id="bur" style="color:var(--acc);display:inline-block">묻힌다</span>';
+  css(buried, { top: '470px', fontSize: '92px' }); s2w.appendChild(buried);
+
+  // S3 이름 글자
+  const TITLE = 'InboxPilot';
+  const tEls = [...TITLE].map(ch => { const s = document.createElement('span'); s.textContent = ch; s.style.display = 'inline-block'; $('title').appendChild(s); return s; });
+  const CHIPS = ['네이버 · Gmail', 'Solar LLM', 'Discord', 'PostgreSQL + pgvector'];
+  const chipEls = CHIPS.map(c => { const d = document.createElement('div'); d.className = 'chip'; d.textContent = c; $('chips').appendChild(d); return d; });
+
+  // S4 레인과 입자
+  const LANES = ['회신 필요', '일정·요청', '참고·공유', '알림·결제', '광고·프로모션', 'SNS·커뮤니티'];
+  const laneY = i => 330 + i * 92;
+  const laneBars = LANES.map((_, i) => {
+    mk('line', { x1: 1000, y1: laneY(i), x2: 1640, y2: laneY(i), stroke: '#2f2f35', 'stroke-width': 2 }, $('lanes'));
+    return mk('rect', { x: 1000, y: laneY(i) - 7, width: 0, height: 14, fill: i < 3 ? '#ff5b35' : '#f1f1ef', rx: 3 }, $('lanes'));
+  });
+  const laneLabEls = LANES.map((l, i) => { const d = document.createElement('div'); d.className = 'lane-l'; d.textContent = l; css(d, { left: '1665px', top: (laneY(i) - 17) + 'px', color: i < 3 ? '#ff8a6b' : '#e6e6e6' }); $('laneLabs').appendChild(d); return d; });
+  const P = [];
+  for (let i = 0; i < 66; i++) {
+    const llm = i % 7 === 3 && P.filter(p => p.llm).length < 9;
+    const lane = llm ? (i % 3) : 3 + Math.floor(hash(i) * 3);
+    const g = mk('g', {}, $('parts'));
+    const tr = mk('line', { stroke: llm ? '#ff5b35' : '#9a9aa0', 'stroke-width': 3, 'stroke-linecap': 'round', opacity: .7 }, g);
+    const body = mk('rect', { width: 26, height: 18, x: -13, y: -9, rx: 2, fill: llm ? '#ff5b35' : '#f1f1ef' }, g);
+    P.push({ llm, lane, g, tr, body, s: 6.08 + i * 0.0155, y0: 250 + hash(i + 9) * 620 });
+  }
+  const LLM_N = P.filter(p => p.llm).length; // 9
+
+  // S6 숫자 카드
+  const STATS = [['20초', '안팎 · 새 메일 → <em>Discord 알림</em>', 12.0], ['86%', 'LLM 없이 <em>규칙으로 분류</em>', 12.4], ['0통', '앱이 보낸 메일 · <em>보내기는 사람이</em>', 12.8]];
+  const statEls = STATS.map(([n, s]) => { const d = document.createElement('div'); d.className = 'stat'; d.innerHTML = `<b>${n}</b><span>${s}</span>`; css(d, { top: '410px' }); $('stats').appendChild(d); return d; });
+
+  // HUD 박자 네모
+  const sqs = [0, 1, 2, 3].map(() => { const s = document.createElement('span'); s.className = 'sq'; $('beats').appendChild(s); return s; });
+
+  /* ---------- 위치 계산 ---------- */
+  function partPos(p, t) {
+    const u = t - p.s;
+    if (u < 0) return null;
+    // 1) 왼쪽에서 문으로
+    if (u < 0.42) { const e = ioCubic(u / 0.42); return [lerp(-40, 760, e), lerp(p.y0, 560, oCubic(u / 0.42))]; }
+    const ly = laneY(p.lane);
+    if (!p.llm) {
+      if (u < 0.82) { const e = oExpo((u - 0.42) / 0.4); return [lerp(760, 1630, e), lerp(560, ly, oCubic((u - 0.42) / 0.4))]; }
+      return [1630, ly, 1];
+    }
+    // LLM: 위의 Solar 를 들렀다 레인으로
+    if (u < 0.6) { const e = oCubic((u - 0.42) / 0.18); return [760, lerp(560, 190, e)]; }
+    if (u < 0.92) { const e = oExpo((u - 0.6) / 0.32); return [lerp(760, 1630, e), lerp(190, ly, ioCubic((u - 0.6) / 0.32))]; }
+    return [1630, ly, 1];
+  }
+
+  /* ---------- 한 장면 그리기 ---------- */
+  function render(t) {
+    // 장면 켜고 끄기
+    let secName = '';
+    SCENES.forEach(([id, a, b, name]) => { const on = t >= a && t < b; $(id).style.display = on ? 'block' : 'none'; if (on) secName = name; });
+
+    // 카메라: 컷마다 밀고 들어오기 + 흔들림
+    let punch = 0, shake = 0;
+    CUTS.forEach(h => { punch += decay(t, h, 7) * 0.09; });
+    HITS.forEach(h => { shake += decay(t, h, 14); });
+    const sx = Math.sin(t * 91) * 14 * shake, sy = Math.cos(t * 77) * 10 * shake;
+    const rot = Math.sin(t * 53) * 0.6 * shake;
+    $('cam').style.transform = `translate(${sx}px, ${sy}px) scale(${1 + punch}) rotate(${rot}deg)`;
+    let fl = 0; CUTS.forEach(h => { fl += decay(t, h, 10) * 0.55; });
+    HITS.forEach(h => { if (!CUTS.includes(h)) fl += decay(t, h, 18) * 0.12; });
+    $('flash').style.background = `rgba(255, 91, 53, ${Math.min(0.6, fl)})`;
+
+    // 배경
+    const beat = t * 2, pulse = decay(beat % 1, 0, 6);
+    $('grid').style.transform = `translate(${-(t * 22) % 40}px, ${-(t * 12) % 40}px)`;
+    $('bigC').setAttribute('r', 500 + pulse * 14 + punch * 200);
+    $('tickC').setAttribute('transform', `rotate(${t * 24 + punch * 240} 960 540)`);
+    $('innerC').setAttribute('r', 190 + pulse * 22);
+    $('innerC').setAttribute('stroke', pulse > .6 ? '#4a4a52' : '#2f2f35');
+
+    // HUD
+    const f = Math.floor(t * FPS + 1e-6), ss = Math.floor(f / FPS), ff = f % FPS;
+    $('tc').textContent = `00:00:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}`;
+    $('sec').innerHTML = `<b>${secName}</b>`;
+    $('bar').textContent = `BAR ${Math.min(8, Math.floor(t / 2) + 1)}/8`;
+    sqs.forEach((s, i) => s.classList.toggle('on', Math.floor(beat) % 4 === i));
+    $('prog').style.width = (cl(t / D) * 100) + '%';
+
+    /* S1 */
+    if (t < 2.0) {
+      const dot = oBack(seg(t, 0, 0.25));
+      $('dot').setAttribute('r', 16 * dot * (1 + decay(t, 0.12, 8) * 1.5));
+      const burst = oExpo(seg(t, 0.18, 0.7)), back = ioCubic(seg(t, 0.85, 1.25));
+      rays.forEach((l, i) => {
+        const a = (i / 16) * Math.PI * 2 + back * 0.8;
+        const L = (i % 2 ? 360 : 470) * burst * (1 - back) * (1 + decay(beat % 1, 0, 8) * .08);
+        const r0 = 40 * burst;
+        l.setAttribute('x1', 960 + Math.cos(a) * r0); l.setAttribute('y1', 540 + Math.sin(a) * r0);
+        l.setAttribute('x2', 960 + Math.cos(a) * (r0 + L)); l.setAttribute('y2', 540 + Math.sin(a) * (r0 + L));
+        l.setAttribute('opacity', 1 - back);
+      });
+      $('dot').setAttribute('opacity', 1 - back);
+      const draw = oCubic(seg(t, 1.0, 1.45));
+      $('envBox').setAttribute('stroke-dasharray', `${draw} 1`);
+      $('envFlap').setAttribute('stroke-dasharray', `${oCubic(seg(t, 1.2, 1.55))} 1`);
+      const envS = 0.6 + 0.4 * oBack(seg(t, 1.0, 1.4)) + decay(t, 1.5, 9) * 0.08;
+      $('env').setAttribute('transform', `translate(960 540) scale(${envS})`);
+      const fly = seg(t, 1.5, 1.95);
+      $('trail').setAttribute('stroke-dasharray', `14 14`);
+      $('trail').setAttribute('stroke-dashoffset', 0);
+      $('trail').style.opacity = fly > 0 ? 1 : 0;
+      $('trail').setAttribute('pathLength', 1000);
+      $('trail').style.strokeDasharray = `${oExpo(fly) * 1000} 1000`;
+      const pt = $('trail').getPointAtLength($('trail').getTotalLength() * oExpo(fly));
+      $('plane').setAttribute('transform', `translate(${pt.x} ${pt.y}) rotate(${-18 - fly * 10}) scale(${fly > 0 ? 0.6 + oBack(seg(t, 1.5, 1.7)) * 0.6 : 0})`);
+    }
+
+    /* S2 */
+    if (t >= 2.0 && t < 4.0) {
+      const u = t - 2.0;
+      const speed = 380 + u * 600; // 점점 빨라지는 목록
+      const scroll = u * speed;
+      rows.forEach(({ d, c, r, hot }) => {
+        const pitch = 84;
+        let y = ((r * pitch - scroll - c * 37) % (16 * pitch) + 16 * pitch) % (16 * pitch) - 120;
+        let extra = '';
+        if (hot) {
+          // 한 번 눈에 띄었다가 묻힌다
+          y = lerp(820, 300, oCubic(seg(t, 2.2, 2.9))) - iCubic(seg(t, 3.1, 3.9)) * 600;
+          const bl = seg(t, 3.0, 3.5) * 6;
+          extra = `filter: blur(${bl}px)`;
+          d.style.zIndex = 2;
+        }
+        d.style.cssText += `;left:${COLS[c]}px;top:${y}px;opacity:${hot ? 1 - seg(t, 3.4, 3.8) : 0.55};${extra}`;
+        if (hot) d.style.transform = `scale(${1 + decay(t, 2.9, 5) * 0.25 - seg(t, 3.0, 3.6) * 0.3})`;
+      });
+      $('feed').style.opacity = 1 - seg(t, 3.5, 3.6) * 0.7;
+      wordEls.forEach((w, i) => {
+        const a = WORDS[i][1], b = i < 3 ? WORDS[i + 1][1] : 3.5;
+        const on = t >= a && t < b;
+        const p = seg(t, a, a + 0.18);
+        w.style.opacity = on ? 1 : 0;
+        w.style.transform = `scale(${lerp(1.9, 1, oExpo(p))}) translateX(${Math.sin(t * 60) * 6 * decay(t, a, 10)}px)`;
+        w.style.color = i % 2 ? '#ff5b35' : '#f1f1ef';
+        w.style.webkitTextStroke = '';
+      });
+      const bp = seg(t, 3.5, 3.7);
+      buried.style.opacity = t >= 3.5 ? 1 : 0;
+      buried.style.transform = `scale(${lerp(1.4, 1, oExpo(bp))})`;
+      const j = t >= 3.6 ? 1 : 0;
+      const bur = document.getElementById('bur');
+      bur.style.transform = `translate(${Math.sin(t * 97) * 8 * j}px, ${Math.cos(t * 83) * 5 * j}px) skewX(${Math.sin(t * 61) * 10 * j}deg)`;
+      bur.style.textShadow = j ? `${Math.sin(t * 71) * 10}px 0 #fff, ${-Math.sin(t * 57) * 10}px 0 #6f2a1b` : 'none';
+    }
+
+    /* S3 */
+    if (t >= 4.0 && t < 6.0) {
+      const out = iCubic(seg(t, 5.72, 5.98));
+      tEls.forEach((s, i) => {
+        const p = oBack(seg(t, 4.02 + i * 0.045, 4.32 + i * 0.045));
+        const y = lerp(-420, 0, p), r = lerp(-25, 0, p);
+        s.style.transform = `translate(${-out * (900 + i * 90)}px, ${y}px) rotate(${r}deg)`;
+        s.style.opacity = seg(t, 4.02 + i * 0.045, 4.1 + i * 0.045);
+        s.style.color = i >= 5 ? '#ff5b35' : '#f1f1ef';
+      });
+      $('title').style.transform = `scale(${1 + seg(t, 4.5, 5.7) * 0.06})`;
+      $('tbar').style.transform = `scaleX(${oExpo(seg(t, 4.55, 4.85)) * (1 - out)})`;
+      const sub = '메일함을 열기 전에, 할 일부터.';
+      const n = Math.floor(seg(t, 4.75, 5.25) * sub.length);
+      $('tsub').textContent = sub.slice(0, n) + (t > 4.75 && t < 5.6 && Math.floor(t * 8) % 2 ? '|' : '');
+      $('tsub').style.transform = `translateX(${out * 1200}px)`;
+      let x = 960 - 0;
+      const widths = chipEls.map(c => c.offsetWidth), gap = 22, total = widths.reduce((a, b) => a + b, 0) + gap * 3;
+      x = 960 - total / 2;
+      chipEls.forEach((c, i) => {
+        const p = oBack(seg(t, 5.1 + i * 0.08, 5.35 + i * 0.08));
+        c.style.left = x + 'px'; x += widths[i] + gap;
+        c.style.transform = `translateY(${lerp(80, 0, p) + out * 300}px) scale(${p})`;
+        c.style.opacity = cl(p);
+      });
+    }
+
+    /* S4 */
+    if (t >= 6.0 && t < 8.5) {
+      const gIn = oExpo(seg(t, 6.0, 6.3));
+      $('gate').setAttribute('y2', lerp(290, 830, gIn));
+      $('solar').setAttribute('r', 52 * oBack(seg(t, 6.05, 6.3)) * (1 + decay(beat % 1, 0, 8) * 0.12));
+      $('gateLab').style.opacity = gIn; $('solarLab').style.opacity = seg(t, 6.15, 6.3);
+      const counts = LANES.map(() => 0); let rule = 0, llm = 0;
+      P.forEach(p => {
+        const pos = partPos(p, t);
+        if (!pos) { p.g.setAttribute('opacity', 0); return; }
+        const prev = partPos(p, t - 0.05) || pos;
+        p.g.setAttribute('opacity', pos[2] ? 0 : 1);
+        p.body.setAttribute('transform', `translate(${pos[0]} ${pos[1]})`);
+        p.tr.setAttribute('x1', prev[0]); p.tr.setAttribute('y1', prev[1]); p.tr.setAttribute('x2', pos[0]); p.tr.setAttribute('y2', pos[1]);
+        if (pos[2]) { counts[p.lane]++; p.llm ? llm++ : rule++; }
+      });
+      const dimL = 1 - seg(t, 7.98, 8.1) * 0.85;
+      $('s4').querySelector('svg').style.opacity = dimL; $('gateLab').style.visibility = $('solarLab').style.visibility = dimL < .5 ? 'hidden' : 'visible';
+      laneBars.forEach((b, i) => b.setAttribute('width', counts[i] * 26));
+      $('lanes').setAttribute('opacity', seg(t, 6.0, 6.25) * dimL);
+      $('parts').setAttribute('opacity', dimL);
+      laneLabEls.forEach((l, i) => { l.style.opacity = seg(t, 6.1 + i * 0.04, 6.3 + i * 0.04) * dimL; l.style.transform = `translateX(${lerp(40, 0, oExpo(seg(t, 6.1 + i * 0.04, 6.4 + i * 0.04)))}px)`; });
+      $('cnt').innerHTML = `<span style="color:#f1f1ef">RULE&nbsp;<b style="font-size:46px">${String(rule).padStart(2, '0')}</b></span><br><span style="color:#ff5b35">LLM&nbsp;&nbsp;<b style="font-size:46px">${String(llm).padStart(2, '0')}</b></span>`;
+      $('cnt').style.opacity = seg(t, 6.1, 6.3) * dimL;
+      const bp = seg(t, 8.0, 8.18);
+      const pct = Math.round(lerp(0, 86, oCubic(seg(t, 8.0, 8.3))));
+      $('big86').innerHTML = `<div style="font-size:270px;font-weight:700;letter-spacing:-8px;line-height:1">${pct}<span style="font-size:150px;color:#ff5b35">%</span></div><div style="font-size:44px;font-weight:500;margin-top:16px">LLM 없이 <span style="color:#ff5b35">규칙으로 분류</span></div><div class="mono" style="font-size:20px;color:#8a8a90;margin-top:14px">66통 중 57통 · Solar 호출 0번</div>`;
+      $('big86').style.opacity = t >= 8.0 ? 1 : 0;
+      $('big86').style.transform = `translateX(${lerp(-200, 260, 0) * 0}px) scale(${lerp(1.5, 1, oExpo(bp))})`;
+      $('big86').style.left = '510px';
+    }
+
+    /* S5 */
+    if (t >= 8.5 && t < 11.0) {
+      const p = oBack(seg(t, 8.5, 8.85));
+      $('alert').style.transform = `translateX(${lerp(1300, 0, p)}px) rotate(${lerp(-12, 0, p)}deg)`;
+      const click = seg(t, 9.25, 9.6);
+      css($('ripple'), { left: (232 - 20) + 'px', top: (553 - 20) + 'px', opacity: t >= 9.25 && t < 9.6 ? 1 - click : 0, transform: `scale(${1 + click * 3})` });
+      $('draftBtn').style.transform = `scale(${1 - decay(t, 9.3, 12) * 0.15})`;
+      const dp = oExpo(seg(t, 9.35, 9.7));
+      $('draft').style.transform = `translateY(${lerp(500, 0, dp)}px) scale(${lerp(.8, 1, dp)})`;
+      $('draft').style.opacity = cl(dp * 1.4);
+      const line1 = '요청하신 A4 복사용지 200박스 견적서는\n12월 9일까지 보내 드리겠습니다.\n유효기간은 발행일부터 ';
+      const n = Math.floor(seg(t, 9.6, 10.2) * line1.length);
+      const swap = seg(t, 10.5, 10.62);
+      let tail = '';
+      if (n >= line1.length) {
+        if (t < 10.5) tail = '<span style="border-bottom:4px solid #8a8a90">14일</span>입니다.';
+        else tail = `<span style="display:inline-block;background:#ff5b35;color:#fff;padding:0 8px;border-radius:4px;transform:rotateX(${lerp(90, 0, oBack(swap))}deg) scale(${1 + decay(t, 10.5, 6) * .3})">21일</span>입니다.`;
+      }
+      $('draftTxt').innerHTML = line1.slice(0, n).replace(/\n/g, '<br>') + tail + (n < line1.length && Math.floor(t * 10) % 2 ? '|' : '');
+      const bub = oBack(seg(t, 10.25, 10.45));
+      $('bubble').style.transform = `scale(${bub}) translateY(${(1 - bub) * 40}px)`;
+      $('bubble').style.opacity = cl(bub);
+      const ex = iCubic(seg(t, 10.82, 11.0));
+      $('alert').style.opacity = 1 - ex; $('bubble').style.opacity = cl(bub) * (1 - ex);
+      $('draft').style.left = lerp(990, 760, ex) + 'px';
+    }
+
+    /* S6 */
+    if (t >= 11.0 && t < 13.0) {
+      const b2 = oBack(seg(t, 11.0, 11.2));
+      $('bubble2').style.transform = `scale(${b2})`;
+      $('bubble2').style.opacity = cl(b2) * (1 - seg(t, 11.8, 11.95));
+      const into = ioCubic(seg(t, 11.15, 11.55));
+      css($('mini'), { transform: `translate(${0}px, ${into * 200}px) scale(${lerp(1, 0.15, into)}) rotate(${into * 20}deg)`, opacity: 1 - seg(t, 11.45, 11.55) });
+      const fIn = oBack(seg(t, 11.1, 11.35));
+      const fOut = iCubic(seg(t, 11.85, 12.0));
+      $('folder').setAttribute('transform', `translate(960 ${560 + fOut * 900}) scale(${fIn * (1 + decay(t, 11.55, 9) * 0.12)})`);
+      const tag = seg(t, 11.6, 11.75);
+      css($('reTag'), { opacity: t >= 11.6 ? 1 - fOut : 0, transform: `scale(${lerp(2.6, 1, oExpo(tag))}) rotate(${lerp(-30, -8, oExpo(tag))}deg) translateY(${fOut * 500}px)` });
+      css($('folderLab'), { opacity: seg(t, 11.55, 11.7) * (1 - fOut), transform: `translateY(${lerp(40, 0, oExpo(seg(t, 11.55, 11.8))) + fOut * 500}px)` });
+      statEls.forEach((s, i) => {
+        const a = STATS[i][2], b = i < 2 ? STATS[i + 1][2] : 13.0;
+        const p = oExpo(seg(t, a, a + 0.2));
+        const on = t >= a && t < b;
+        s.style.opacity = on ? 1 : 0;
+        s.style.transform = `translateX(${lerp(i % 2 ? -700 : 700, 0, p)}px) skewX(${lerp(i % 2 ? 20 : -20, 0, p)}deg)`;
+      });
+    }
+
+    /* S7 */
+    if (t >= 13.0) {
+      const u = t - 13.0;
+      rays2.forEach((l, i) => {
+        const a = (i / 24) * Math.PI * 2 + u * 0.6;
+        const burst = oExpo(seg(t, 13.0, 13.45)), fade = seg(t, 13.5, 14.1);
+        const r0 = lerp(30, 520, oCubic(fade)), L = (i % 3 ? 260 : 380) * burst * (1 - fade);
+        l.setAttribute('x1', 960 + Math.cos(a) * r0); l.setAttribute('y1', 540 + Math.sin(a) * r0);
+        l.setAttribute('x2', 960 + Math.cos(a) * (r0 + L)); l.setAttribute('y2', 540 + Math.sin(a) * (r0 + L));
+        l.setAttribute('opacity', 1 - fade);
+      });
+      const r1 = seg(t, 13.0, 13.8), r2 = seg(t, 13.5, 14.3);
+      $('ring1').setAttribute('r', 10 + oExpo(r1) * 900); $('ring1').setAttribute('opacity', 1 - r1);
+      $('ring2').setAttribute('r', 10 + oExpo(r2) * 900); $('ring2').setAttribute('opacity', 1 - r2);
+      const lg = oBack(seg(t, 13.35, 13.7));
+      $('logo').setAttribute('transform', `translate(960 ${400 - decay(beat % 1, 0, 7) * (t > 14 ? 10 : 0)}) scale(${lg * 0.9})`);
+      const tt = oExpo(seg(t, 13.55, 13.9));
+      css($('endTitle'), { opacity: cl(tt * 1.5), transform: `scale(${lerp(1.35, 1, tt)})`, letterSpacing: lerp(40, -4, tt) + 'px' });
+      css($('endSub'), { opacity: seg(t, 13.85, 14.1), transform: `translateY(${lerp(30, 0, oExpo(seg(t, 13.85, 14.2)))}px)` });
+      css($('endKo'), { opacity: seg(t, 14.05, 14.3), transform: `translateY(${lerp(30, 0, oExpo(seg(t, 14.05, 14.4)))}px)` });
+    }
+  }
+
+  window.render = render;
+  window.DURATION = D;
+  const q = new URLSearchParams(location.search);
+  function fitStage() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); $('stage').style.transform = `scale(${s})`; }
+  addEventListener('resize', fitStage); fitStage();
+  document.fonts.ready.then(() => {
+    window.READY = true;
+    if (q.has('t')) { render(parseFloat(q.get('t'))); return; }
+    if (q.has('capture')) { $('stage').style.transform = 'none'; render(0); return; }
+    const t0 = performance.now();
+    (function loop(now) { render(((now - t0) / 1000) % D); requestAnimationFrame(loop); })(t0);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InboxPilot 소개 및 시연</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 34 26%22%3E%3Crect x=%221.5%22 y=%223.5%22 width=%2226%22 height=%2219%22 fill=%22white%22 stroke=%22%233a3a3a%22 stroke-width=%222.2%22/%3E%3Cpath d=%22M2 4.5l12.5 9 12.5-9%22 fill=%22none%22 stroke=%22%233a3a3a%22 stroke-width=%222.2%22/%3E%3C/svg%3E">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+/* 폰트: 눈누 G마켓 산스 */
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansLight.woff') format('woff'); font-weight: 300; font-display: swap; }
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansMedium.woff') format('woff'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'GMarketSans'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff') format('woff'); font-weight: 700; font-display: swap; }
+
+:root {
+  --paper: #d9d9d9; --grid: #c6c6c6;
+  --ink: #2f2f2f; --ink2: #3d3d3d; --mute: #5f5f5f; --line: #c9c9c9; --soft: #efefef;
+  --chrome: #dcddd5; --navy: #343d50; --slate: #8296ad; --sage: #b9c1bb; --track: #d7d2cd;
+  --mx: 0; --my: 0; --s: 1;
+  --hatch: repeating-linear-gradient(135deg, var(--ink) 0 1.4px, transparent 1.4px 4px);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--paper); }
+body {
+  font-family: 'GMarketSans', 'Malgun Gothic', sans-serif; color: var(--ink);
+  /* 줄바꿈은 단어 단위: 한글 단어가 중간에서 끊기지 않게 */
+  word-break: keep-all; overflow-wrap: break-word; line-break: strict;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, .lead { text-wrap: balance; }
+p, li { text-wrap: pretty; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+
+/* ===== 1600x900 무대를 화면에 맞춰 키우고 줄이기 ===== */
+.deck { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px; transform: translate(-50%, -50%) scale(var(--s)); transform-origin: center; }
+.grid-bg {
+  position: absolute; inset: -60px;
+  background-image: linear-gradient(var(--grid) 2px, transparent 2px), linear-gradient(90deg, var(--grid) 2px, transparent 2px);
+  background-size: 30px 30px; background-color: var(--paper);
+  transform: translate(calc(var(--mx) * -14px), calc(var(--my) * -10px));
+}
+.vignette { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(900px 600px at calc(50% + var(--mx) * 30%) calc(50% + var(--my) * 30%), rgba(255,255,255,.28), transparent 70%); }
+
+/* ===== 위 막대 ===== */
+.topbar { position: absolute; left: 0; right: 0; top: 0; height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 36px; z-index: 5; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand-mark { width: 34px; height: 26px; position: relative; transition: transform .5s cubic-bezier(.2,.7,.1,1); }
+.brand:hover .brand-mark { transform: rotate(-12deg) translateY(-2px); }
+.brand b { font-size: 21px; font-weight: 700; font-style: italic; letter-spacing: -.3px; }
+.brand .sep { width: 1px; height: 18px; background: var(--mute); }
+.brand small { font-size: 12px; letter-spacing: 3px; color: var(--ink2); }
+.top-right { display: flex; align-items: center; gap: 16px; font-size: 14px; color: var(--ink2); }
+.icon-btn { width: 38px; height: 38px; border: 2px solid var(--ink); border-radius: 50%; display: grid; place-items: center; background: #fff; transition: transform .25s, background .25s, color .25s; }
+.icon-btn:hover { transform: translateY(-3px); background: var(--ink); color: #fff; }
+.icon-btn:disabled { opacity: .3; cursor: default; transform: none; background: #fff; color: var(--ink); }
+
+/* ===== 왼쪽 목차 막대 ===== */
+.rail { position: absolute; left: 0; top: 120px; width: 104px; display: flex; flex-direction: column; gap: 8px; z-index: 6; transition: opacity .5s, transform .6s; }
+.rail button { position: relative; text-align: left; padding: 9px 0 9px 40px; font-size: 15px; color: var(--mute); font-weight: 500; transition: color .25s; }
+.rail button::before { content: ""; position: absolute; left: 14px; top: 50%; width: 0; height: 2px; background: var(--navy); transition: width .3s; }
+.rail button:hover, .rail button[aria-current="true"] { color: var(--ink); }
+.rail button[aria-current="true"]::before { width: 18px; }
+.rail button:hover::before { width: 12px; }
+.rail button span { position: absolute; left: 76px; top: 50%; transform: translate(-6px, -50%); white-space: nowrap; background: var(--ink); color: #fff; font-size: 13px; padding: 7px 11px; border-radius: 4px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .25s; }
+.rail button:hover span { opacity: 1; transform: translate(0, -50%); }
+.is-cover .rail { opacity: 0; transform: translateX(-30px); pointer-events: none; }
+
+/* ===== 표지의 폴더 목차 (디자인 레퍼런스 1쪽) ===== */
+.folders { position: absolute; left: 40px; top: 96px; width: 240px; display: flex; flex-direction: column; gap: 12px; z-index: 6; transition: opacity .5s, transform .7s cubic-bezier(.2,.7,.1,1); }
+.folder { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+.folder svg { width: 72px; height: 62px; overflow: visible; }
+.folder .f-paper { transition: transform .45s cubic-bezier(.2,.7,.1,1); }
+.folder .f-front { fill: #fff; transition: fill .3s, transform .45s cubic-bezier(.2,.7,.1,1); transform-origin: 40px 66px; }
+.folder:hover .f-paper, .folder:focus-visible .f-paper { transform: translateY(-9px); }
+.folder:hover .f-front, .folder:focus-visible .f-front { fill: var(--ink); transform: skewX(-6deg) scaleY(.92); }
+.folder b { font-size: 18px; font-weight: 700; }
+.folder small { font-size: 13px; color: var(--ink2); font-weight: 500; }
+.deck:not(.is-cover) .folders { opacity: 0; transform: translateX(-60px); pointer-events: none; }
+
+/* ===== 레퍼런스의 창 모양 ===== */
+.win {
+  position: absolute; left: 120px; top: 84px; width: 1440px; height: 728px;
+  background: #fff; border: 2px solid var(--ink);
+  box-shadow: calc(9px + var(--mx) * -4px) calc(9px + var(--my) * -4px) 0 #6f6f6f;
+  transform: translate(calc(var(--mx) * 5px), calc(var(--my) * 4px));
+  transition: left .8s cubic-bezier(.2,.7,.1,1), top .8s cubic-bezier(.2,.7,.1,1), width .8s cubic-bezier(.2,.7,.1,1), height .8s cubic-bezier(.2,.7,.1,1);
+  z-index: 4;
+}
+.is-cover .win { left: 330px; top: 140px; width: 1226px; height: 628px; }
+.titlebar { position: absolute; left: 0; right: 0; top: 0; height: 44px; background: var(--chrome); border-bottom: 2px solid var(--ink); display: flex; align-items: center; }
+.titlebar .no { width: 50px; height: 100%; border-right: 2px solid var(--ink); background: var(--sage); display: grid; place-items: center; font-size: 22px; font-weight: 500; }
+.titlebar .dbl { flex: 1; height: 7px; border-top: 1.5px solid var(--ink2); border-bottom: 1.5px solid var(--ink2); margin: 0 36px; }
+.titlebar .ttl { font-size: 22px; font-weight: 700; font-style: italic; letter-spacing: -.2px; white-space: nowrap; color: var(--ink); }
+.scroll { position: absolute; right: 0; top: 44px; bottom: 0; width: 24px; border-left: 2px solid var(--ink); background: var(--track); }
+.thumb { position: absolute; left: 0; right: 0; height: 120px; background: var(--sage); border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transition: top .7s cubic-bezier(.2,.7,.1,1); }
+.win-body { position: absolute; left: 0; right: 24px; top: 44px; bottom: 0; overflow: hidden; }
+.win-body::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(520px 380px at calc(50% + var(--mx) * 45%) calc(50% + var(--my) * 45%), rgba(52,61,80,.025), transparent 70%); }
+
+/* ===== 슬라이드 공통 ===== */
+.slide { position: absolute; inset: 0; padding: 40px 64px 36px; display: none; z-index: 1; }
+.slide.active { display: block; }
+@keyframes slideIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.slide.active .rv { animation: slideIn .75s cubic-bezier(.2,.7,.1,1) both; animation-delay: calc(var(--d, 0) * 90ms + 120ms); }
+.px { transform: translate(calc(var(--mx) * var(--depth, 6) * 1px), calc(var(--my) * var(--depth, 6) * 1px)); }
+
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; letter-spacing: 2.5px; color: var(--ink2); font-weight: 500; }
+.eyebrow b { width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 2px; letter-spacing: 0; font-size: 12px; }
+.head h2 { font-size: 38px; line-height: 1.28; font-weight: 700; margin-top: 12px; letter-spacing: -.6px; }
+.head h2 em { font-style: normal; color: var(--navy); background: linear-gradient(transparent 62%, rgba(130,150,173,.28) 62%); }
+.lead { font-size: 18px; font-weight: 500; color: var(--ink2); margin-top: 10px; line-height: 1.55; }
+.hatch { background: var(--hatch); }
+
+/* ===== 1. 표지 ===== */
+.cover { display: none; height: 100%; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 80px; }
+.cover.active { display: flex; }
+.cover-art { width: 420px; height: 150px; margin-bottom: 18px; overflow: visible; }
+.cover-art .plane { animation: fly 4.5s ease-in-out infinite; transform-origin: center; }
+@keyframes fly { 0%,100% { transform: translate(0,0) rotate(0); } 50% { transform: translate(6px,-8px) rotate(-3deg); } }
+.cover-art .trail { stroke-dasharray: 6 7; animation: dash 1.6s linear infinite; }
+@keyframes dash { to { stroke-dashoffset: -26; } }
+.cover h1 { font-size: 86px; font-weight: 700; font-style: italic; color: #555; letter-spacing: -2px; line-height: 1.05; transition: letter-spacing .5s, color .4s; }
+.cover h1:hover { letter-spacing: 0; color: var(--ink); }
+.cover .sub { font-size: 24px; font-weight: 500; margin-top: 16px; color: var(--ink); }
+.cover .meta { font-size: 17px; font-weight: 500; color: var(--ink2); margin-top: 12px; }
+.chips { display: flex; gap: 10px; justify-content: center; margin-top: 26px; flex-wrap: wrap; }
+.chip { border: 1.5px solid var(--ink); padding: 8px 14px 6px; font-size: 14px; font-weight: 500; background: #fff; transition: transform .25s, background .25s, color .25s; }
+.chip:hover { transform: translateY(-3px); background: var(--ink); color: #fff; }
+
+/* ===== 2. 문제: 레퍼런스 4쪽의 표 + 휴대폰 ===== */
+.tbl { margin-top: 24px; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 10px solid var(--ink); }
+.tbl > div { border-right: 1px solid var(--line); text-align: center; transition: background .3s; }
+.tbl > div:last-child { border-right: 0; }
+.tbl > div:hover, .tbl > div.hov { background: #f6f6f4; }
+.tbl h3 { font-size: 21px; font-weight: 700; padding: 17px 10px 15px; border-bottom: 1px solid var(--line); }
+.tbl p { font-size: 17.5px; font-weight: 500; color: var(--ink2); padding: 13px 22px; line-height: 1.5; }
+.tbl p + p { border-top: 1px solid var(--line); }
+.tbl p.pain { background: #f4f4f1; color: var(--ink); padding: 12px 18px; }
+.tbl p.pain b { display: inline-block; font-weight: 700; color: #fff; background: var(--ink); font-size: 15px; padding: 5px 9px 3px; margin-right: 10px; vertical-align: 1px; }
+.tbl > div:hover p.pain, .tbl > div.hov p.pain { background: #e9ecf0; }
+.tbl > div:hover h3 { color: var(--navy); }
+.phones { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; margin-top: 16px; }
+.phone { text-align: center; cursor: default; }
+.phone svg { width: 210px; height: 220px; overflow: visible; display: block; margin: 0 auto; }
+.phone .ph { transition: transform .5s cubic-bezier(.2,.7,.1,1); transform-origin: 80px 100px; }
+.phone:hover .ph, .phone.hov .ph { transform: translateY(-8px) rotate(-3deg); }
+.phone .ring { stroke-dasharray: 360; stroke-dashoffset: 360; transition: stroke-dashoffset .8s ease; }
+.phone:hover .ring, .phone.hov .ring { stroke-dashoffset: 0; }
+.phone .callout { opacity: 0; transform: translateX(-8px); transition: opacity .35s .2s, transform .35s .2s; }
+.phone:hover .callout, .phone.hov .callout { opacity: 1; transform: none; }
+.phone .stamp { transform-origin: 80px 118px; transform: rotate(-18deg) scale(1.6); opacity: 0; transition: transform .45s cubic-bezier(.3,1.6,.5,1), opacity .3s; }
+.phone:hover .stamp, .phone.hov .stamp { transform: rotate(-12deg) scale(1); opacity: 1; }
+.phone .pages rect { transition: transform .5s cubic-bezier(.2,.7,.1,1); }
+.phone:hover .pages .p1, .phone.hov .pages .p1 { transform: translate(-16px, 6px) rotate(-8deg); }
+.phone:hover .pages .p2, .phone.hov .pages .p2 { transform: translate(16px, 6px) rotate(8deg); }
+.phone .caret { animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.phone h4 { font-size: 20px; font-weight: 700; margin-top: 8px; }
+.phone p { font-size: 15px; font-weight: 500; color: var(--ink2); margin-top: 5px; }
+.diamond { position: absolute; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; background: var(--soft); transform: rotate(45deg); border-right: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); transition: transform .4s; }
+.phones:hover .diamond { transform: rotate(45deg) translate(5px, -5px); }
+
+/* ===== 3. 해결: 넣는 것 → 하는 일 → 나오는 것 ===== */
+.lanes { margin-top: 18px; display: flex; flex-direction: column; gap: 16px; }
+.lane { display: grid; grid-template-columns: 150px 1fr 54px 1fr 54px 1fr; align-items: stretch; }
+.lane-tag { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding-right: 16px; }
+.lane-tag .n { width: 64px; height: 64px; border: 2px solid var(--ink); display: grid; place-items: center; font-size: 24px; font-weight: 700; background: var(--hatch); background-color: #fff; position: relative; }
+.lane-tag .n span { background: #fff; padding: 2px 6px; }
+.lane-tag b { font-size: 18px; line-height: 1.35; }
+.card { position: relative; border: 1.5px solid var(--ink); background: #fff; padding: 14px 20px 13px; transition: transform .35s cubic-bezier(.2,.7,.1,1), box-shadow .35s; }
+.card:hover { transform: translate(-4px, -4px); box-shadow: 6px 6px 0 var(--sage); }
+.card .k { font-size: 12px; letter-spacing: 2.5px; color: var(--mute); font-weight: 500; }
+.card h4 { font-size: 20px; margin: 6px 0 8px; display: flex; align-items: center; gap: 10px; }
+.card h4 svg { width: 34px; height: 34px; flex: none; transition: transform .4s; }
+.card:hover h4 svg { transform: rotate(-10deg) scale(1.1); }
+.card p { font-size: 16px; line-height: 1.55; font-weight: 500; color: var(--ink2); }
+.card p strong { font-weight: 700; color: var(--ink); }
+.card .note { margin-top: 8px; font-size: 13.5px; color: var(--navy); font-weight: 500; }
+.card.out { background: #f4f5f2; }
+.arrow { display: grid; place-items: center; }
+.arrow svg { width: 44px; height: 20px; }
+.arrow path { stroke-dasharray: 5 5; animation: dash 1s linear infinite; }
+.lane:hover .arrow path { animation-duration: .4s; }
+.cats { margin-top: 16px; display: grid; grid-template-columns: 150px 1fr; align-items: center; }
+.cat-list { display: flex; gap: 10px; flex-wrap: wrap; }
+.cats-h { font-size: 16px; font-weight: 700; }
+.cats-h small { display: block; font-size: 12px; font-weight: 500; color: var(--mute); margin-top: 4px; line-height: 1.4; }
+.cat { border: 1.5px solid var(--ink); padding: 9px 13px 7px; font-size: 14.5px; font-weight: 500; background: #fff; transition: transform .25s, background .25s, color .25s; }
+.cat i { font-style: normal; font-weight: 500; font-size: 12.5px; color: var(--ink2); margin-left: 4px; }
+.cat.on { background: var(--ink); color: #fff; }
+.cat.on i { color: #d6d6d6; }
+.cat.half { border-style: dashed; border-width: 2px; }
+.cats-note { font-size: 12.5px; color: var(--mute); margin-left: 6px; font-weight: 500; }
+.cat:hover { transform: translateY(-3px); }
+
+/* ===== 4. 구조 다이어그램 ===== */
+.arch { margin-top: 10px; display: grid; grid-template-columns: 790px 1fr; gap: 30px; align-items: start; }
+.arch svg { width: 790px; height: 460px; overflow: visible; }
+.node rect { fill: #fff; stroke: var(--ink); stroke-width: 2; transition: fill .3s, transform .3s; }
+.node .nt { font-size: 20.5px; font-weight: 700; fill: var(--ink); }
+.node .ns { font-size: 16px; font-weight: 500; fill: var(--ink2); }
+.node .badge { font-size: 12px; font-weight: 500; letter-spacing: 1.5px; fill: var(--mute); }
+.node { cursor: pointer; transition: opacity .3s; outline: none; }
+.node .sh { fill: #9a9a9a; }
+.edge { fill: none; stroke: #9b9b9b; stroke-width: 2; stroke-dasharray: 6 6; animation: dash 1.4s linear infinite; transition: stroke .3s, opacity .3s; }
+.elab { font-size: 15px; fill: var(--ink2); font-weight: 500; transition: opacity .3s; paint-order: stroke; stroke: #fff; stroke-width: 5px; }
+.arch svg.focus .node:not(.on) { opacity: .28; }
+.arch svg.focus .edge:not(.on), .arch svg.focus .elab:not(.on) { opacity: .15; }
+.edge.on { stroke: var(--navy); stroke-width: 2.6; animation-duration: .5s; }
+.node.on rect.box { fill: #f1f3f6; }
+.node.cur rect.box { fill: var(--navy); }
+.node.cur .nt, .node.cur .ns, .node.cur .badge { fill: #fff; }
+.info { border: 2px solid var(--ink); background: #fff; min-height: 330px; position: relative; }
+.info .ib .intro { font-size: 15.5px; margin-top: 10px; line-height: 1.6; }
+.rlist { list-style: none; counter-reset: r; margin-top: 10px; display: grid; gap: 6px; }
+.rlist li { counter-increment: r; display: grid; grid-template-columns: 26px 1fr; gap: 9px; font-size: 14.5px; line-height: 1.45; color: var(--ink2); font-weight: 500; }
+.rlist li::before { content: counter(r); width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-size: 12px; font-weight: 700; margin-top: 1px; }
+.rlist li.llm::before { background: var(--slate); }
+.rlist b { color: var(--navy); font-weight: 700; white-space: nowrap; }
+.info .ib.long { padding: 18px 20px; }
+.info .ib.long h3 { font-size: 23px; }
+.info .ih { background: var(--chrome); border-bottom: 2px solid var(--ink); padding: 10px 16px; font-size: 13px; letter-spacing: 2px; font-weight: 500; display: flex; justify-content: space-between; }
+.info .ib { padding: 22px 24px; }
+.info h3 { font-size: 26px; font-weight: 700; }
+.info .file { font-size: 14px; color: var(--navy); margin-top: 6px; font-weight: 500; }
+.info p { font-size: 17px; line-height: 1.65; font-weight: 500; color: var(--ink2); margin-top: 16px; }
+.info .ib.swap { animation: slideIn .45s cubic-bezier(.2,.7,.1,1); }
+.deploy { margin-top: 14px; font-size: 14.5px; line-height: 1.6; font-weight: 500; color: var(--ink2); border-left: 4px solid var(--sage); padding: 4px 0 4px 14px; }
+.deploy b { font-weight: 700; color: var(--ink); }
+
+/* ===== 5. 프롬프트와 로직 ===== */
+.code-wrap { margin-top: 16px; display: grid; grid-template-columns: 1fr 470px; gap: 34px; align-items: start; }
+.codewin { border: 2px solid var(--ink); background: #fbfbfa; box-shadow: 7px 7px 0 var(--sage); }
+.tabs { display: flex; border-bottom: 2px solid var(--ink); background: var(--chrome); }
+.tabs button { padding: 11px 18px 9px; font-size: 14.5px; font-weight: 500; border-right: 2px solid var(--ink); color: var(--ink2); transition: background .25s, color .25s; }
+.tabs button[aria-selected="true"] { background: #fff; color: var(--ink); margin-bottom: -2px; border-bottom: 2px solid #fff; }
+.tabs button:hover { color: var(--ink); }
+.tabs .fname { margin-left: auto; padding: 11px 16px 9px; font-size: 13px; color: var(--ink2); font-family: Consolas, 'D2Coding', monospace; }
+.pane { display: none; padding: 14px 0 14px; height: 430px; overflow: hidden; }
+.pane.show { display: block; animation: slideIn .4s cubic-bezier(.2,.7,.1,1); }
+.ln { display: grid; grid-template-columns: 44px 1fr; font-family: Consolas, 'D2Coding', 'GMarketSans', monospace; font-size: 16px; line-height: 1.75; padding: 1px 18px 1px 0; border-left: 4px solid transparent; transition: background .25s, border-color .25s; white-space: pre-wrap; }
+.ln::before { content: attr(data-l); color: #8f8f8f; text-align: right; padding-right: 14px; }
+.ln.hl { background: rgba(130,150,173,.2); border-left-color: var(--navy); }
+.pane.prompt .ln { font-family: 'GMarketSans', sans-serif; font-size: 16.5px; font-weight: 500; line-height: 1.75; }
+.pane.prompt .ln.key { font-weight: 500; }
+.pane.prompt .ln.key > span::after { content: attr(data-k); display: inline-block; margin-left: 8px; font-size: 11.5px; background: var(--ink); color: #fff; padding: 2px 7px 1px; border-radius: 3px; vertical-align: 2px; font-weight: 500; }
+.c { color: #66707c; font-style: normal; }
+.kw { color: var(--navy); font-weight: 700; }
+.st { color: #6d7f5e; }
+.flows h3 { font-size: 19px; font-weight: 700; display: flex; align-items: baseline; gap: 10px; }
+.flows h3 small { font-size: 13px; color: var(--mute); font-weight: 500; }
+.steps { list-style: none; margin: 8px 0 14px; display: grid; gap: 5px; }
+.steps li { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 12px; border: 1.5px solid var(--line); padding: 8px 14px 7px 10px; font-size: 15.5px; line-height: 1.45; cursor: pointer; background: #fff; transition: border-color .25s, transform .3s, background .25s; }
+.steps li i { font-style: normal; width: 30px; height: 30px; flex: none; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; transition: background .25s, color .25s; }
+.steps li:hover, .steps li.on { border-color: var(--ink); transform: translateX(6px); background: #f7f8f9; }
+.steps li:hover i, .steps li.on i { background: var(--ink); color: #fff; }
+.steps li b { font-weight: 700; }
+.steps li span { color: var(--ink2); font-weight: 500; }
+
+/* ===== 6. 검증: 차트 ===== */
+.charts { margin-top: 18px; display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.1fr); gap: 22px; }
+.ccard { border: 1.5px solid var(--ink); padding: 16px 20px 14px; position: relative; background: #fff; transition: transform .35s cubic-bezier(.2,.7,.1,1), box-shadow .35s; }
+.ccard:hover { transform: translateY(-4px); box-shadow: 0 8px 0 -2px var(--sage); }
+.ccard h3 { font-size: 17px; font-weight: 700; }
+.ccard .cs { font-size: 13.5px; color: var(--mute); font-weight: 500; margin-top: 4px; }
+.cbox { position: relative; height: 230px; margin-top: 8px; min-width: 0; }
+.donut-wrap { display: grid; grid-template-columns: 196px minmax(0,1fr); align-items: center; gap: 12px; }
+.center-lab { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; pointer-events: none; }
+.center-lab b { font-size: 30px; font-weight: 700; display: block; line-height: 1; }
+.center-lab small { font-size: 12.5px; color: var(--ink2); font-weight: 500; }
+.legend { list-style: none; display: grid; gap: 14px; font-size: 14.5px; }
+.legend li { display: grid; grid-template-columns: 18px 1fr; gap: 9px; align-items: start; line-height: 1.35; }
+.legend .sw { width: 16px; height: 16px; border: 1.5px solid var(--ink); margin-top: 1px; }
+.legend b { font-size: 24px; font-weight: 700; display: block; }
+.legend em { font-style: normal; color: var(--ink2); font-weight: 500; font-size: 12.5px; display: block; margin-top: 2px; }
+.gauges { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px; margin-top: 10px; }
+.gauge { position: relative; height: 176px; min-width: 0; }
+.gauge-cap { text-align: center; font-size: 14.5px; font-weight: 500; margin-top: 6px; }
+.gauge-cap small { display: block; font-size: 12.5px; color: var(--mute); font-weight: 500; margin-top: 3px; }
+.review { margin-top: 24px; display: grid; grid-template-columns: 170px 1fr 1fr 1fr; border-top: 6px solid var(--ink); border-bottom: 1px solid var(--line); }
+.review > div { padding: 13px 18px 12px; border-right: 1px solid var(--line); font-size: 14.5px; line-height: 1.55; font-weight: 500; color: var(--ink2); transition: background .25s; }
+.review > div:hover { background: #f6f6f4; }
+.review > div:last-child { border-right: 0; }
+.review .rh { font-weight: 700; color: var(--ink); font-size: 17px; display: flex; align-items: center; }
+.review b { display: block; font-weight: 500; color: var(--ink); font-size: 13px; letter-spacing: 1.5px; margin-bottom: 4px; }
+
+/* ===== 6장: 설명 버튼, 사이드 창, 테스트 결과 ===== */
+.explain { font: inherit; color: var(--ink); cursor: pointer; border-bottom: 3px dashed var(--navy); padding: 0 2px; margin: 0 4px; transition: background .25s, color .25s; position: relative; }
+.explain:hover, .explain:focus-visible { background: var(--navy); color: #fff; outline: none; }
+.explain .q { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; background: var(--navy); color: #fff; font-size: 15px; line-height: 1; padding-top: 3px; margin-left: 6px; vertical-align: 5px; animation: nudge 2.2s ease-in-out infinite; }
+.explain:hover .q { background: #fff; color: var(--navy); }
+@keyframes nudge { 0%, 70%, 100% { transform: none; } 80% { transform: translateY(-4px); } 90% { transform: translateY(1px); } }
+.drawer-back { position: absolute; inset: 0; background: rgba(47,47,47,.32); z-index: 9; opacity: 0; pointer-events: none; transition: opacity .35s; }
+.drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 800px; background: #fff; border-left: 2px solid var(--ink); box-shadow: -10px 0 0 rgba(0,0,0,.12); z-index: 10; transform: translateX(105%); transition: transform .55s cubic-bezier(.2,.7,.1,1); display: flex; flex-direction: column; }
+.drawer-open .drawer { transform: none; }
+.drawer-open .drawer-back { opacity: 1; pointer-events: auto; }
+.dh { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px 10px 24px; background: var(--chrome); border-bottom: 2px solid var(--ink); font-size: 13px; letter-spacing: 2.5px; font-weight: 700; }
+.db { padding: 16px 28px 18px; overflow-y: auto; }
+.db h3 { font-size: 25px; font-weight: 700; }
+.dlead { font-size: 15.5px; line-height: 1.6; color: var(--ink2); font-weight: 500; margin-top: 8px; }
+.dlead b { color: var(--navy); }
+.dflow { list-style: none; counter-reset: f; margin-top: 14px; border-top: 3px solid var(--ink); }
+.dflow li { counter-increment: f; display: grid; grid-template-columns: 30px 128px 1fr 124px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; transition: background .25s; }
+.dflow li:hover { background: #f4f5f2; }
+.dflow li::before { content: counter(f); width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--ink); display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-size: 12.5px; font-weight: 700; }
+.dflow .sig { font-weight: 700; }
+.dflow .ex { color: var(--ink2); font-weight: 500; line-height: 1.45; }
+.dflow .to { justify-self: end; background: var(--ink); color: #fff; font-weight: 700; font-size: 13px; padding: 6px 9px 4px; text-align: center; }
+.dflow li.llm .to { background: var(--slate); }
+.dflow li.llm::before { border-color: var(--slate); color: var(--navy); }
+.drawer-open .dflow li { animation: slideIn .5s cubic-bezier(.2,.7,.1,1) both; }
+.drawer-open .dflow li:nth-child(2) { animation-delay: .06s; } .drawer-open .dflow li:nth-child(3) { animation-delay: .12s; }
+.drawer-open .dflow li:nth-child(4) { animation-delay: .18s; } .drawer-open .dflow li:nth-child(5) { animation-delay: .24s; } .drawer-open .dflow li:nth-child(6) { animation-delay: .3s; }
+.dex { margin-top: 12px; border: 1.5px solid var(--ink); padding: 9px 14px; background: #fafaf8; display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
+.dex-h { grid-column: 1 / -1; }
+.dex-h { font-size: 12.5px; letter-spacing: 2px; font-weight: 700; color: var(--mute); margin-bottom: 4px; }
+.dex-row { display: grid; grid-template-columns: 76px 1fr; font-size: 14px; line-height: 1.7; }
+.dex-row span { color: var(--mute); font-weight: 500; }
+.dex-row b { font-weight: 700; }
+.dwhy { margin-top: 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.dwhy div { border-left: 4px solid var(--sage); padding: 4px 0 4px 10px; font-size: 13.5px; line-height: 1.45; color: var(--ink2); font-weight: 500; }
+.dwhy b { display: block; font-size: 15px; color: var(--ink); font-weight: 700; }
+.tests { margin-top: 22px; display: grid; grid-template-columns: 170px repeat(4, 1fr); border-top: 6px solid var(--ink); border-bottom: 1px solid var(--line); }
+.tests > div { padding: 12px 16px 11px; border-right: 1px solid var(--line); position: relative; transition: background .25s; }
+.tests > div:last-child { border-right: 0; }
+.tests .th { font-size: 18px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; }
+.tests .th small { font-size: 13px; color: var(--mute); font-weight: 500; }
+.tests .th .all { align-self: flex-start; margin-top: 4px; background: var(--navy); color: #fff; font-size: 13px; padding: 5px 9px 3px; }
+.tests .tc { display: grid; grid-template-columns: 26px 1fr 30px; gap: 4px 10px; align-content: start; }
+.tests .tc:hover { background: #f6f6f4; }
+.tests .tc i { grid-row: span 2; font-style: normal; width: 24px; height: 24px; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-size: 12px; font-weight: 700; margin-top: 1px; }
+.tests .tc b { font-size: 15px; font-weight: 700; }
+.tests .tc span { grid-column: 2; font-size: 13.5px; line-height: 1.5; color: var(--ink2); font-weight: 500; }
+.tests .tc em { grid-column: 3; grid-row: 1 / span 2; font-style: normal; align-self: start; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-size: 12.5px; font-weight: 700; transition: transform .3s; }
+.tests .tc:hover em { transform: rotate(-12deg) scale(1.1); }
+
+/* ===== 7. 시연 ===== */
+.demo { margin-top: 12px; display: grid; grid-template-columns: 1fr 560px; gap: 36px; align-items: start; }
+.dsteps { list-style: none; display: grid; gap: 4px; }
+.dsteps li { display: grid; grid-template-columns: 40px 1fr; gap: 14px; padding: 7px 14px 6px 8px; border: 1.5px solid transparent; border-bottom-color: var(--line); cursor: pointer; transition: transform .3s, border-color .25s, background .25s; }
+.dsteps li .num { width: 36px; height: 36px; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; line-height: 1; padding-top: 3px; font-weight: 700; font-size: 15px; transition: background .25s, color .25s; }
+.dsteps li:hover, .dsteps li.on { transform: translateX(8px); border-color: var(--ink); background: #fafaf8; }
+.dsteps li:hover .num, .dsteps li.on .num { background: var(--ink); color: #fff; }
+.dsteps h4 { font-size: 17px; font-weight: 700; }
+.dsteps .io { display: grid; grid-template-columns: 58px 1fr; gap: 1px 8px; margin-top: 3px; font-size: 14px; line-height: 1.45; }
+.dsteps .io dt { color: var(--mute); font-weight: 500; font-size: 12.5px; padding-top: 2px; }
+.dsteps .io dd { font-weight: 500; color: var(--ink2); }
+.dsteps .io dd q { quotes: "「" "」"; color: var(--ink); font-weight: 500; }
+.mock { border: 2px solid var(--ink); background: #fff; box-shadow: 8px 8px 0 #9a9a9a; height: 480px; display: flex; flex-direction: column; }
+.mock .mt { height: 36px; border-bottom: 2px solid var(--ink); background: var(--chrome); display: flex; align-items: center; padding: 0 14px; gap: 8px; font-size: 13.5px; font-weight: 500; }
+.mock .mt i { width: 11px; height: 11px; border: 1.5px solid var(--ink); border-radius: 50%; }
+.mock .mt span { margin-left: 8px; }
+.screens { position: relative; flex: 1; background: #36393e; color: #e7e8ea; overflow: hidden; }
+.screens.web { background: #fff; color: var(--ink); }
+.scr { position: absolute; inset: 0; padding: 22px 24px; opacity: 0; transform: translateY(10px); transition: opacity .4s, transform .5s cubic-bezier(.2,.7,.1,1); pointer-events: none; }
+.scr.show { opacity: 1; transform: none; }
+.msg { display: grid; grid-template-columns: 40px 1fr; gap: 12px; margin-bottom: 14px; }
+.ava { width: 40px; height: 40px; border-radius: 50%; background: #d9d9d9; color: var(--ink); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.ava.me { background: var(--slate); color: #fff; }
+.who { font-size: 14.5px; font-weight: 700; color: #fff; }
+.who small { font-size: 11.5px; color: #c3c6ca; font-weight: 500; margin-left: 6px; }
+.embed { margin-top: 6px; background: #2b2d31; border-left: 5px solid #c9584f; border-radius: 4px; padding: 12px 14px; font-size: 14px; line-height: 1.6; }
+.embed.mid { border-left-color: var(--slate); }
+.embed .et { font-weight: 700; font-size: 15px; color: #fff; margin-bottom: 4px; }
+.embed .row { display: grid; grid-template-columns: 52px 1fr; color: #eceef0; font-weight: 500; }
+.embed .row b { color: #b9bdc2; font-weight: 500; font-size: 12.5px; padding-top: 1px; }
+.embed ul { list-style: none; color: #eceef0; font-weight: 500; }
+.embed mark { background: rgba(130,150,173,.55); color: #fff; padding: 0 3px; border-radius: 2px; }
+.dbtn { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.dbtn span { background: #4e5058; color: #fff; font-size: 13px; padding: 7px 12px 6px; border-radius: 4px; font-weight: 500; }
+.dbtn span.pri { background: var(--slate); }
+.bubble { background: #404249; border-radius: 6px; padding: 9px 12px; font-size: 14.5px; display: inline-block; margin-top: 4px; }
+.web-ui { color: var(--ink); }
+.web-ui label { font-size: 13.5px; font-weight: 500; color: var(--ink2); display: block; margin-bottom: 6px; }
+.web-ui .inp { border: 1.5px solid var(--line); padding: 11px 12px 9px; font-size: 15px; border-radius: 4px; }
+.web-ui .warn { margin-top: 14px; background: #fbf3e3; border: 1px solid #e7cf9d; color: #6b5320; padding: 12px 14px; font-size: 14.5px; border-radius: 4px; }
+.web-ui .btns { display: flex; gap: 10px; margin-top: 14px; }
+.web-ui .b { padding: 10px 16px 8px; border: 1.5px solid var(--ink); font-size: 14px; border-radius: 4px; font-weight: 500; }
+.web-ui .b.off { opacity: .35; border-style: dashed; }
+.web-ui .mailrow { display: grid; grid-template-columns: 70px 1fr 90px; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 13.5px; align-items: center; }
+.web-ui .mailrow.sel { background: #f1f3f6; }
+.tag { font-size: 11.5px; padding: 3px 7px 2px; border-radius: 3px; background: var(--ink); color: #fff; text-align: center; }
+.tag.g { background: #e3e3e3; color: var(--ink); }
+.spot { position: relative; }
+.spot::after { content: ""; position: absolute; inset: -9px -14px; border: 2.5px dashed #fff; border-radius: 50%; pointer-events: none; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.06); opacity: .6; } }
+.spot[data-tip]::before { content: attr(data-tip); position: absolute; left: calc(100% + 22px); top: 50%; transform: translateY(-50%); background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 700; padding: 6px 10px 5px; border-radius: 4px; white-space: nowrap; box-shadow: 0 2px 0 rgba(0,0,0,.25); z-index: 2; }
+.screens.web .spot::after { border-color: var(--navy); }
+.screens.web .spot[data-tip]::before { background: var(--ink); color: #fff; }
+.web-ui .b.off.spot { opacity: 1; color: #aaa; }
+
+/* ===== 8. 마무리 ===== */
+.end { display: grid; grid-template-columns: 1fr 1fr; gap: 50px; margin-top: 26px; align-items: start; }
+.todo { list-style: none; border-top: 6px solid var(--ink); }
+.todo li { display: grid; grid-template-columns: 1fr auto; gap: 14px; padding: 18px 4px; border-bottom: 1px solid var(--line); align-items: center; transition: background .25s, padding .3s; }
+.todo li:hover { background: #f6f6f4; padding-left: 12px; }
+.todo b { font-size: 19px; font-weight: 700; display: block; }
+.todo span { font-size: 15px; color: var(--ink2); font-weight: 500; display: block; margin-top: 5px; line-height: 1.5; }
+.todo em { font-style: normal; font-size: 13px; border: 1.5px solid var(--ink); padding: 6px 10px 4px; white-space: nowrap; font-weight: 500; }
+.todo em.soon { background: var(--ink); color: #fff; }
+.qa { text-align: center; position: relative; padding-top: 4px; }
+.qa svg { width: 210px; height: 178px; overflow: visible; }
+.qa .q-bub { transition: transform .5s cubic-bezier(.3,1.5,.5,1); transform-origin: 130px 110px; }
+.qa:hover .q-bub { transform: rotate(-6deg) scale(1.05); }
+.qa h3 { font-size: 46px; font-weight: 700; font-style: italic; color: #555; margin-top: 6px; }
+.qa p { font-size: 18px; font-weight: 500; color: var(--ink2); margin-top: 10px; }
+.url { display: inline-block; margin-top: 16px; border: 1.5px solid var(--ink); padding: 11px 16px 9px; font-size: 15px; font-weight: 500; background: #fff; transition: background .25s, color .25s, transform .25s; color: var(--ink); text-decoration: none; }
+.url:hover { background: var(--ink); color: #fff; transform: translateY(-3px); }
+.takeaway { margin-top: 26px; font-size: 16px; line-height: 1.7; font-weight: 500; color: var(--ink2); border-left: 4px solid var(--sage); padding-left: 16px; text-align: left; }
+.takeaway b { color: var(--ink); font-weight: 700; }
+
+/* ===== 아래 막대 ===== */
+.bottombar { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; display: flex; align-items: center; padding: 0 36px; gap: 18px; z-index: 5; }
+.counter { font-size: 16px; font-weight: 700; border: 2px solid var(--ink); background: #fff; padding: 8px 14px 6px; transition: background .25s, color .25s; }
+.counter:hover { background: var(--ink); color: #fff; }
+.counter span { font-weight: 500; }
+.cur-title { font-size: 16px; font-weight: 500; }
+.hint { margin-left: auto; font-size: 13.5px; color: var(--ink2); }
+.progress { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0,0,0,.08); }
+.progress i { display: block; height: 100%; width: 12.5%; background: linear-gradient(90deg, var(--ink), var(--slate), var(--navy)); transition: width .5s cubic-bezier(.2,.7,.1,1); }
+
+/* ===== 전체 슬라이드 보기 ===== */
+.overview { position: absolute; inset: 0; background: rgba(60,60,60,.45); z-index: 20; display: none; place-items: center; }
+.overview.open { display: grid; }
+.ov-box { width: 980px; background: #fff; border: 2px solid var(--ink); box-shadow: 10px 10px 0 #6f6f6f; animation: slideIn .4s cubic-bezier(.2,.7,.1,1); }
+.ov-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 2px solid var(--ink); background: var(--chrome); font-weight: 700; font-size: 18px; }
+.ov-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 22px; }
+.ov-grid button { text-align: left; border: 1.5px solid var(--line); padding: 16px; min-height: 96px; transition: border-color .25s, transform .25s, background .25s; }
+.ov-grid button:hover { border-color: var(--ink); transform: translateY(-3px); background: #f6f6f4; }
+.ov-grid small { color: var(--navy); font-weight: 700; font-size: 13px; }
+.ov-grid b { display: block; margin-top: 8px; font-size: 17px; }
+
+/* ===== 소개 영상 ===== */
+.vslide-note { height: 100%; display: grid; place-items: center; font-size: 22px; color: var(--mute); }
+.vlayer { position: fixed; inset: 0; background: #000; z-index: 100; display: none; cursor: pointer; }
+.vlayer.on { display: block; animation: vIn .5s ease both; }
+@keyframes vIn { from { opacity: 0; } to { opacity: 1; } }
+.vlayer video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.vhint { position: absolute; right: 32px; bottom: 26px; font-family: 'GMarketSans', sans-serif; font-size: 15px; color: #ddd; background: rgba(0,0,0,.55); border: 1px solid #555; padding: 9px 14px 7px; border-radius: 4px; opacity: 0; transition: opacity .4s; pointer-events: none; }
+.vlayer.ended .vhint { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="deck is-cover" id="deck">
+  <div class="grid-bg"></div>
+  <div class="vignette"></div>
+
+  <!-- 위 막대 -->
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 34 26" aria-hidden="true">
+        <rect x="1.5" y="3.5" width="26" height="19" fill="#fff" stroke="#3a3a3a" stroke-width="2.2"/>
+        <path d="M2 4.5l12.5 9 12.5-9" fill="none" stroke="#3a3a3a" stroke-width="2.2"/>
+        <path d="M22 9l11-7-4 13-3-4z" fill="#343d50"/>
+      </svg>
+      <b>InboxPilot</b><span class="sep"></span><small>MAIL, BEFORE THE INBOX</small>
+    </div>
+    <div class="top-right">
+      <span>미니 프로젝트 · 12-07 ~ 12-08</span>
+      <button class="icon-btn" id="fsBtn" title="전체 화면 (F)" aria-label="전체 화면">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 왼쪽 목차 -->
+  <nav class="rail" id="rail" aria-label="슬라이드 이동"></nav>
+
+  <!-- 표지 폴더 목차 -->
+  <nav class="folders" id="folders" aria-label="장 목차"></nav>
+
+  <!-- 창 -->
+  <section class="win" id="win">
+    <div class="titlebar">
+      <div class="no" id="winNo">1</div>
+      <div class="dbl"></div>
+      <div class="ttl" id="winTtl">INBOXPILOT</div>
+      <div class="dbl"></div>
+    </div>
+    <div class="scroll"><div class="thumb" id="thumb"></div></div>
+    <div class="win-body">
+
+      <!-- ===== 1. 표지 ===== -->
+      <article class="slide cover" data-title="InboxPilot 소개 및 시연" data-bar="INBOXPILOT">
+        <svg class="cover-art rv" style="--d:0" viewBox="0 0 420 150" aria-hidden="true">
+          <g class="px" style="--depth:-6">
+            <path class="trail" d="M120 112 C 190 60, 250 140, 330 46" fill="none" stroke="#8a8a8a" stroke-width="2"/>
+          </g>
+          <g class="px" style="--depth:4">
+            <rect x="36" y="64" width="98" height="70" fill="#fff" stroke="#3a3a3a" stroke-width="2.6"/>
+            <rect x="44" y="72" width="98" height="70" fill="none" stroke="#3a3a3a" stroke-width="1.2" opacity=".4"/>
+            <path d="M37 66l48 36 48-36" fill="none" stroke="#3a3a3a" stroke-width="2.6"/>
+            <rect x="48" y="104" width="30" height="20" fill="url(#hatchP)"/>
+          </g>
+          <g class="px" style="--depth:12">
+            <g class="plane">
+              <path d="M300 52 L392 18 L356 96 L338 70 Z" fill="#343d50"/>
+              <path d="M300 52 L338 70 L392 18 Z" fill="#8296ad"/>
+              <path d="M338 70 L346 92 L356 96" fill="none" stroke="#343d50" stroke-width="2"/>
+            </g>
+          </g>
+          <defs>
+            <pattern id="hatchP" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#3a3a3a" stroke-width="1.6"/></pattern>
+          </defs>
+        </svg>
+        <h1 class="rv" style="--d:1">InboxPilot</h1>
+        <p class="sub rv" style="--d:2">메일함을 열기 전에, 할 일부터 알려 주는 메일 비서</p>
+        <p class="meta rv" style="--d:3">InboxPilot 소개 및 시연 · 어제와 오늘 만든 미니 프로젝트</p>
+        <div class="chips rv" style="--d:4">
+          <span class="chip">네이버 · Gmail</span><span class="chip">Solar LLM</span><span class="chip">Discord</span><span class="chip">PostgreSQL + pgvector</span><span class="chip">Railway</span>
+        </div>
+      </article>
+
+      <!-- ===== 1-2. 소개 영상 (전체 화면 자동 재생) ===== -->
+      <article class="slide" data-title="영상 · InboxPilot 소개" data-bar="INBOXPILOT · 15초 소개" data-video>
+        <div class="vslide-note">소개 영상을 전체 화면으로 재생합니다</div>
+      </article>
+
+      <!-- ===== 2. 문제 ===== -->
+      <article class="slide" data-title="1장 · 문제" data-bar="1장 · 문제">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>01</b>PROBLEM</span>
+          <h2>중요한 메일은 <em>묻히고</em>, 같은 답장은 <em>또 처음부터</em> 씁니다</h2>
+        </div>
+        <div class="tbl rv" style="--d:1">
+          <div data-ph="0"><h3>대상 사용자</h3><p>하루 수십 통의 업무 메일을 받는 직장인</p><p>영업 · 구매 · 지원 담당자</p><p class="pain"><b>묻힘</b>광고·알림 사이에 회신할 메일이 섞여 있음</p></div>
+          <div data-ph="1"><h3>겪는 불편</h3><p>광고·알림 사이에 중요한 메일이 묻혀 회신을 놓침</p><p>비슷한 답장을 매번 처음부터 새로 씀</p><p class="pain"><b>놓침</b>기한이 있는 요청을 늦게 발견함</p></div>
+          <div data-ph="2"><h3>이 앱이 필요한 이유</h3><p>메일함을 열기 전에 무엇부터 할지 먼저 알려 줌</p><p>답장 초안까지 만들어 두고, 보내기만 사람이</p><p class="pain"><b>반복</b>비슷한 견적 답장을 매번 새로 씀</p></div>
+        </div>
+        <div class="phones rv" style="--d:2">
+          <div class="diamond" style="left:33.333%"></div><div class="diamond" style="left:66.666%"></div>
+          <div class="phone">
+            <svg viewBox="0 0 160 168" aria-hidden="true">
+              <circle cx="80" cy="96" r="62" fill="none" stroke="#9a9a9a" stroke-width="1.5"/>
+              <g class="ph">
+                <rect x="46" y="20" width="68" height="128" rx="7" fill="#fff" stroke="#3a3a3a" stroke-width="2.2"/>
+                <rect x="70" y="26" width="20" height="3" rx="1.5" fill="#3a3a3a"/>
+                <rect x="51" y="34" width="58" height="108" fill="#2e2e2e"/>
+                <g font-size="6.6" font-family="GMarketSans" fill="#bdbdbd">
+                  <rect x="54" y="38" width="52" height="13" fill="#444"/><text x="57" y="47">(광고) 연말 특가</text>
+                  <rect x="54" y="54" width="52" height="13" fill="#444"/><text x="57" y="63">결제 완료 안내</text>
+                  <rect x="54" y="70" width="52" height="13" fill="#444"/><text x="57" y="79">카페 새 글 알림</text>
+                  <rect x="54" y="86" width="52" height="13" fill="#fff"/><text x="57" y="95" fill="#2e2e2e" font-weight="700">견적 회신 부탁</text>
+                  <rect x="54" y="102" width="52" height="13" fill="#444"/><text x="57" y="111">뉴스레터 12월호</text>
+                  <rect x="54" y="118" width="52" height="13" fill="#444"/><text x="57" y="127">배송 출발 알림</text>
+                </g>
+              </g>
+              <circle class="ring" cx="80" cy="92" r="26" fill="none" stroke="#3a3a3a" stroke-width="2" stroke-dasharray="5 4" transform="rotate(-90 80 92)" pathLength="360"/>
+              <g class="callout"><rect x="110" y="60" width="62" height="22" rx="3" fill="#3a3a3a"/><path d="M110 74l-8 6 8-1z" fill="#3a3a3a"/><text x="141" y="75" text-anchor="middle" font-size="10" fill="#fff" font-family="GMarketSans" font-weight="700">회신 필요!</text></g>
+            </svg>
+          </div>
+          <div class="phone">
+            <svg viewBox="0 0 160 168" aria-hidden="true">
+              <circle cx="80" cy="96" r="62" fill="none" stroke="#9a9a9a" stroke-width="1.5"/>
+              <g class="ph">
+                <rect x="46" y="20" width="68" height="128" rx="7" fill="#fff" stroke="#3a3a3a" stroke-width="2.2"/>
+                <rect x="70" y="26" width="20" height="3" rx="1.5" fill="#3a3a3a"/>
+                <rect x="51" y="34" width="58" height="108" fill="#2e2e2e"/>
+                <rect x="58" y="48" width="44" height="54" fill="#fff"/>
+                <rect x="58" y="48" width="44" height="12" fill="#8296ad"/>
+                <text x="80" y="57.5" text-anchor="middle" font-size="7.5" fill="#fff" font-family="GMarketSans" font-weight="700">12월</text>
+                <text x="80" y="86" text-anchor="middle" font-size="22" fill="#2e2e2e" font-family="GMarketSans" font-weight="700">10</text>
+                <text x="80" y="97" text-anchor="middle" font-size="6.5" fill="#5a5a5a" font-family="GMarketSans">(목) 회신 기한</text>
+                <text x="80" y="122" text-anchor="middle" font-size="7" fill="#bdbdbd" font-family="GMarketSans">오늘 12월 11일</text>
+              </g>
+              <g class="stamp"><rect x="52" y="104" width="56" height="26" fill="none" stroke="#c9584f" stroke-width="3"/><text x="80" y="123" text-anchor="middle" font-size="14" fill="#c9584f" font-family="GMarketSans" font-weight="700">놓침</text></g>
+            </svg>
+          </div>
+          <div class="phone">
+            <svg viewBox="0 0 160 168" aria-hidden="true">
+              <circle cx="80" cy="96" r="62" fill="none" stroke="#9a9a9a" stroke-width="1.5"/>
+              <g class="pages">
+                <rect class="p1" x="50" y="40" width="60" height="78" fill="#efefef" stroke="#8a8a8a" stroke-width="1.5" style="transform-origin:80px 110px"/>
+                <rect class="p2" x="50" y="40" width="60" height="78" fill="#efefef" stroke="#8a8a8a" stroke-width="1.5" style="transform-origin:80px 110px"/>
+              </g>
+              <g class="ph">
+                <rect x="46" y="20" width="68" height="128" rx="7" fill="#fff" stroke="#3a3a3a" stroke-width="2.2"/>
+                <rect x="70" y="26" width="20" height="3" rx="1.5" fill="#3a3a3a"/>
+                <rect x="51" y="34" width="58" height="108" fill="#2e2e2e"/>
+                <g font-size="6.8" font-family="GMarketSans" fill="#d0d0d0">
+                  <text x="56" y="50">안녕하세요,</text>
+                  <text x="56" y="62">요청하신 견적은</text>
+                  <text x="56" y="74">견적서로 안내…</text>
+                </g>
+                <rect class="caret" x="56" y="80" width="1.6" height="9" fill="#fff"/>
+                <path d="M62 112 a12 12 0 1 1 4 9" fill="none" stroke="#8296ad" stroke-width="2.4"/>
+                <path d="M60 120l6 2 1-6" fill="none" stroke="#8296ad" stroke-width="2.4"/>
+                <text x="84" y="122" font-size="11" fill="#fff" font-family="GMarketSans" font-weight="700">× N</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===== 3. 해결 ===== -->
+      <article class="slide" data-title="2장 · 해결" data-bar="2장 · 해결">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>02</b>SOLUTION</span>
+          <h2>핵심 기능 2개, <em>넣으면</em> 이렇게 <em>나옵니다</em></h2>
+          <p class="lead">모든 처리는 백엔드가 자동으로 하고, 나는 메일함을 열기 전에 Discord 에서 먼저 확인합니다.</p>
+        </div>
+        <div class="lanes">
+          <div class="lane rv" style="--d:1">
+            <div class="lane-tag"><div class="n"><span>1</span></div><b>자동 분류와<br>브리핑 알림</b></div>
+            <div class="card">
+              <div class="k">넣는 것</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><rect x="3" y="8" width="28" height="20"/><path d="M3 9l14 10 14-10"/></svg>새 메일</h4>
+              <p>네이버, Gmail 폴더를 지켜보다 <strong>새 메일만</strong> 받음. 메일함에서는 읽음 처리되지 않음</p>
+            </div>
+            <div class="arrow"><svg viewBox="0 0 44 20"><path d="M2 10h36" stroke="#3a3a3a" stroke-width="2"/><path d="M32 4l8 6-8 6" fill="none" stroke="#3a3a3a" stroke-width="2"/></svg></div>
+            <div class="card">
+              <div class="k">하는 일</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><path d="M4 6h26l-10 12v9l-6 3V18z"/></svg>규칙 먼저, Solar 는 필요할 때만</h4>
+              <p><strong>6종 분류</strong> · 우선순위 높음/보통/낮음 · 판단 근거 · <strong>5~10줄 브리핑</strong></p>
+            </div>
+            <div class="arrow"><svg viewBox="0 0 44 20"><path d="M2 10h36" stroke="#3a3a3a" stroke-width="2"/><path d="M32 4l8 6-8 6" fill="none" stroke="#3a3a3a" stroke-width="2"/></svg></div>
+            <div class="card out">
+              <div class="k">나오는 것</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><path d="M4 6h26v17H14l-7 6v-6H4z"/><path d="M10 13h14M10 18h9"/></svg>Discord DM 알림</h4>
+              <p>우선순위 색 띠 · 기한 D-day · <strong>[브리핑] [초안 보기]</strong> 버튼</p>
+              <div class="note">업무 시간 밖이면 아침 8시에 한 통으로 정리</div>
+            </div>
+          </div>
+          <div class="lane rv" style="--d:2">
+            <div class="lane-tag"><div class="n"><span>2</span></div><b>답장 초안을<br>임시보관함까지</b></div>
+            <div class="card">
+              <div class="k">넣는 것</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><rect x="3" y="10" width="22" height="16"/><path d="M3 11l11 8 11-8"/><path d="M22 22l9-9 3 3-9 9h-3z" fill="#fff"/></svg>회신 필요 메일 + 답장 방향</h4>
+              <p>초안은 자동으로 만들어 두고, 고칠 때는 Discord 에 <strong>「유효기간 21일로」</strong>처럼 말로</p>
+            </div>
+            <div class="arrow"><svg viewBox="0 0 44 20"><path d="M2 10h36" stroke="#3a3a3a" stroke-width="2"/><path d="M32 4l8 6-8 6" fill="none" stroke="#3a3a3a" stroke-width="2"/></svg></div>
+            <div class="card">
+              <div class="k">하는 일</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><rect x="4" y="6" width="7" height="22"/><rect x="13" y="6" width="7" height="22"/><path d="M22 8l6-2 5 20-6 2z"/></svg>참고 자료·예전 답장 찾기 (RAG)</h4>
+              <p>Solar 는 <strong>본문만</strong>, 인사·맺음·서명은 코드가 정해진 틀로. 정하지 않은 금액은 [확인 필요]</p>
+            </div>
+            <div class="arrow"><svg viewBox="0 0 44 20"><path d="M2 10h36" stroke="#3a3a3a" stroke-width="2"/><path d="M32 4l8 6-8 6" fill="none" stroke="#3a3a3a" stroke-width="2"/></svg></div>
+            <div class="card out">
+              <div class="k">나오는 것</div>
+              <h4><svg viewBox="0 0 34 34" fill="none" stroke="#3a3a3a" stroke-width="2.2"><path d="M3 10h10l3 3h15v16H3z"/><path d="M10 20h14M10 24h9"/></svg>임시보관함 초안</h4>
+              <p>받은 계정 임시보관함에 <strong>Re: 제목</strong>으로 저장. 앱은 보내지 않고, 보내기는 사람이 직접</p>
+            </div>
+          </div>
+        </div>
+        <div class="cats rv" style="--d:3">
+          <span class="cats-h">분류 6종<small>진한 칸 바로 알림<br>점선은 높음만</small></span>
+          <div class="cat-list">
+          <span class="cat on">회신 필요 <i>알림 · 초안</i></span>
+          <span class="cat on">일정·요청 <i>알림</i></span>
+          <span class="cat">참고·공유 <i>3줄 요약</i></span>
+          <span class="cat half">알림·결제 <i>높음만 알림</i></span>
+          <span class="cat">광고·프로모션 <i>건수만</i></span>
+          <span class="cat">SNS·커뮤니티 <i>건수만</i></span>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===== 4. 구현: 시스템 구조 ===== -->
+      <article class="slide" data-title="3장 · 구현 ① 시스템 구조" data-bar="3장 · 구현 — 시스템 구조">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>03</b>ARCHITECTURE</span>
+          <h2>감시 프로그램이 <em>혼자</em> 수집부터 알림까지</h2>
+        </div>
+        <div class="arch rv" style="--d:1">
+          <svg id="archSvg" viewBox="0 0 985 572" aria-label="시스템 구조 그림">
+            <defs>
+              <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6a6a6a"/></marker>
+            </defs>
+            <!-- 선 -->
+            <path class="edge" data-a="A" data-b="W" d="M200 69 H258" marker-end="url(#ah)"/>
+            <path class="edge" data-a="W" data-b="C" d="M360 108 V188" marker-end="url(#ah)"/>
+            <path class="edge" data-a="C" data-b="S" d="M360 268 V348" marker-end="url(#ah)"/>
+            <path class="edge" data-a="C" data-b="L" d="M460 229 H518" marker-end="url(#ah)"/>
+            <path class="edge" data-a="S" data-b="L" d="M460 389 H490 V250 H518" marker-end="url(#ah)"/>
+            <path class="edge" data-a="S" data-b="D" d="M400 428 V500 H518" marker-end="url(#ah)"/>
+            <path class="edge" data-a="K" data-b="D" d="M200 530 H518" marker-end="url(#ah)"/>
+            <path class="edge" data-a="D" data-b="B" d="M680 470 C680 360 880 380 880 270" marker-end="url(#ah)"/>
+            <path class="edge" data-a="B" data-b="L" d="M780 229 H722" marker-end="url(#ah)"/>
+            <path class="edge" data-a="B" data-b="I" d="M880 190 V110" marker-end="url(#ah)"/>
+            <path class="edge" data-a="D" data-b="P" d="M720 509 H778" marker-end="url(#ah)"/>
+            <!-- 선 글 -->
+            <text class="elab" data-a="A" data-b="W" x="229" y="58" text-anchor="middle">새 메일</text>
+            <text class="elab" data-a="W" data-b="C" x="370" y="153">분류</text>
+            <text class="elab" data-a="C" data-b="S" x="370" y="313">생성</text>
+            <text class="elab" data-a="S" data-b="D" x="412" y="490">저장</text>
+            <text class="elab" data-a="K" data-b="D" x="290" y="520">임베딩 넣기</text>
+            <text class="elab" data-a="D" data-b="B" x="742" y="380">15초마다 확인</text>
+            <text class="elab" data-a="B" data-b="L" x="751" y="218" text-anchor="middle">대화</text>
+            <text class="elab" data-a="B" data-b="I" x="890" y="154">저장</text>
+            <text class="elab" data-a="D" data-b="P" x="749" y="498" text-anchor="middle">읽기</text>
+            <!-- 상자 -->
+            <g class="node" data-k="A" tabindex="0" transform="translate(0,30)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">SOURCE</text><text class="nt" x="14" y="45">메일함</text><text class="ns" x="14" y="66">네이버, Gmail 폴더</text></g>
+            <g class="node" data-k="W" tabindex="0" transform="translate(260,30)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">WORKER</text><text class="nt" x="14" y="45">watcher.py</text><text class="ns" x="14" y="66">새 메일만 수집</text></g>
+            <g class="node" data-k="C" tabindex="0" transform="translate(260,190)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">WORKER</text><text class="nt" x="14" y="45">classifier.py</text><text class="ns" x="14" y="66">규칙 → Solar 분류</text></g>
+            <g class="node" data-k="S" tabindex="0" transform="translate(260,350)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">WORKER</text><text class="nt" x="14" y="45">assistant.py</text><text class="ns" x="14" y="66">브리핑 · 초안 (RAG)</text></g>
+            <g class="node" data-k="L" tabindex="0" transform="translate(520,190)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">LLM</text><text class="nt" x="14" y="45">Solar</text><text class="ns" x="14" y="66">chat · 임베딩</text></g>
+            <g class="node" data-k="B" tabindex="0" transform="translate(780,190)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">WORKER</text><text class="nt" x="14" y="45">discord_bot.py</text><text class="ns" x="14" y="66">내 Discord DM</text></g>
+            <g class="node" data-k="I" tabindex="0" transform="translate(780,30)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">MAILBOX</text><text class="nt" x="14" y="45">임시보관함</text><text class="ns" x="14" y="66">받은 계정에 초안</text></g>
+            <g class="node" data-k="D" tabindex="0" transform="translate(520,470)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">DB</text><text class="nt" x="14" y="45">PostgreSQL</text><text class="ns" x="14" y="66">+ pgvector</text></g>
+            <g class="node" data-k="K" tabindex="0" transform="translate(0,490)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">KNOWLEDGE</text><text class="nt" x="14" y="45">knowledge/</text><text class="ns" x="14" y="66">ingest.py 참고 자료</text></g>
+            <g class="node" data-k="P" tabindex="0" transform="translate(780,470)"><rect class="sh" x="5" y="5" width="200" height="78"/><rect class="box" width="200" height="78"/><text class="badge" x="14" y="20">WEB</text><text class="nt" x="14" y="45">app.py</text><text class="ns" x="14" y="66">대시보드 · 이력</text></g>
+          </svg>
+          <div>
+            <div class="info">
+              <div class="ih"><span>마우스를 올려 보세요</span><span id="infoTag">OVERVIEW</span></div>
+              <div class="ib" id="infoBody">
+                <h3>한 줄 흐름</h3>
+                <div class="file">메일함 → watcher → classifier → assistant → DB → Discord</div>
+                <p>웹 화면은 DB 를 읽어 보여 주기만 하고, 메일을 읽고 판단하고 알리는 일은 모두 백엔드 감시 프로그램이 합니다.</p>
+                <div class="deploy"><b>배포</b> · Railway 한 프로젝트에 web · worker · DB 세 서비스. 같은 코드를 쓰고 <b>APP_ROLE</b> 로 역할을 나눔</div>
+                <div class="deploy"><b>classifier.py</b> 상자에 올리면 규칙을 메일에 대는 순서를 볼 수 있습니다</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===== 5. 구현: 프롬프트와 로직 ===== -->
+      <article class="slide" data-title="3장 · 구현 ② 프롬프트와 로직" data-bar="3장 · 구현 — 프롬프트와 로직">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>03</b>PROMPT &amp; LOGIC</span>
+          <h2>LLM 은 <em>판단과 글쓰기</em>만, 나머지는 <em>코드가</em> 정합니다</h2>
+        </div>
+        <div class="code-wrap">
+          <div class="codewin rv" style="--d:1">
+            <div class="tabs" role="tablist">
+              <button role="tab" aria-selected="true" data-tab="prompt">핵심 프롬프트</button>
+              <button role="tab" aria-selected="false" data-tab="classify">classify()</button>
+              <button role="tab" aria-selected="false" data-tab="draft">draft_reply()</button>
+              <span class="fname" id="fname">assistant.py · REPLY_PROMPT</span>
+            </div>
+            <div class="pane prompt show" data-pane="prompt">
+              <div class="ln" data-l="1"><span>너는 업무 메일 답장을 쓰는 도우미다.</span></div>
+              <div class="ln" data-l="2"><span>원 메일, 답장 방향, 참고 자료, 예전 답장 예시를 받아 JSON 하나만 답한다.</span></div>
+              <div class="ln" data-l="3"><span>형식: {"관련", "호칭", "초안", "쓴 자료"}</span></div>
+              <div class="ln key" data-l="4"><span data-k="엇나간 입력">답장 방향이 이 메일과 관계없는 요청(요리법, 잡담)이면 관련을 false, 초안을 빈 글로 한다.</span></div>
+              <div class="ln" data-l="5"><span>관련이 true 이면 존댓말로 5문장 이내의 답장 본문을 쓴다.</span></div>
+              <div class="ln key" data-l="6"><span data-k="틀은 코드">인사, 내 소개, 맺음, 서명은 프로그램이 정해진 틀로 붙이므로 쓰지 않는다.</span></div>
+              <div class="ln key" data-l="7"><span data-k="지어내기 금지">금액, 날짜, 이름은 원 메일, 답장 방향, 참고 자료에 있는 것만 쓰고 지어내지 않는다.</span></div>
+              <div class="ln" data-l="8"><span>참고 자료는 같은 주제일 때만 쓰고, 실제로 쓴 자료의 파일 이름만 적는다.</span></div>
+              <div class="ln" data-l="9"><span>예전 답장 예시는 말투와 구성만 참고하고, 그 안의 금액·날짜·이름은 가져오지 않는다.</span></div>
+            </div>
+            <div class="pane" data-pane="classify">
+              <div class="ln" data-l="1"><span><b class="kw">def</b> classify(mail):</span></div>
+              <div class="ln" data-l="2"><span>    sig = signals(mail)                  <i class="c"># 폴더·머리글·발신 주소·낱말</i></span></div>
+              <div class="ln" data-l="3"><span>    category, hits = rule_category(sig)  <i class="c"># ① rules.json 규칙 먼저</i></span></div>
+              <div class="ln" data-l="4"><span>    judged = <b class="kw">None</b></span></div>
+              <div class="ln" data-l="5"><span>    <b class="kw">if</b> category <b class="kw">is None</b>:                 <i class="c"># ② 못 정한 메일만</i></span></div>
+              <div class="ln" data-l="6"><span>        judged = assistant.judge_mail(mail, sig)   <i class="c"># Solar → JSON</i></span></div>
+              <div class="ln" data-l="7"><span>        category = judged[<span class="st">"분류"</span>]</span></div>
+              <div class="ln" data-l="8"><span>    deadline = judged[<span class="st">"기한"</span>] <b class="kw">if</b> judged <b class="kw">else None</b></span></div>
+              <div class="ln" data-l="9"><span>    <b class="kw">if</b> deadline <b class="kw">and not</b> has_date_expression(mail):</span></div>
+              <div class="ln" data-l="10"><span>        deadline = <b class="kw">None</b>                  <i class="c"># ③ 날짜 표현이 없으면 버림</i></span></div>
+              <div class="ln" data-l="11"><span>    level, why = priority(category, sig, received_at, deadline)  <i class="c"># ④ 점수</i></span></div>
+            </div>
+            <div class="pane" data-pane="draft">
+              <div class="ln" data-l="1"><span><b class="kw">def</b> draft_reply(mail, direction):</span></div>
+              <div class="ln" data-l="2"><span>    query = embed([search_text(mail, direction)])[0]  <i class="c"># ① 질문 벡터</i></span></div>
+              <div class="ln" data-l="3"><span>    chunks = db.search_knowledge(query)       <i class="c"># ② pgvector: 참고 자료</i></span></div>
+              <div class="ln" data-l="4"><span>    examples = db.search_sent_replies(query)  <i class="c"># ② 예전 답장(말투)</i></span></div>
+              <div class="ln" data-l="5"><span>    data = ask_json(REPLY_PROMPT, ...)        <i class="c"># ③ Solar, JSON 만 꺼냄</i></span></div>
+              <div class="ln" data-l="6"><span>    <b class="kw">if</b> data.get(<span class="st">"관련"</span>) <b class="kw">is not True</b>:</span></div>
+              <div class="ln" data-l="7"><span>        <b class="kw">return</b> {<span class="st">"초안"</span>: <span class="st">""</span>, <span class="st">"자료"</span>: []}   <i class="c"># 다시 입력 안내</i></span></div>
+              <div class="ln" data-l="8"><span>    body = split_draft(data[<span class="st">"초안"</span>])[1]      <i class="c"># 인사·맺음은 걷어 냄</i></span></div>
+              <div class="ln" data-l="9"><span>    draft = compose_draft(honorific(mail, data.get(<span class="st">"호칭"</span>)), body)</span></div>
+              <div class="ln" data-l="10"><span>    <b class="kw">return</b> {<span class="st">"초안"</span>: draft, <span class="st">"자료"</span>: used}  <i class="c"># ④ 틀은 코드가</i></span></div>
+            </div>
+          </div>
+          <div class="flows rv" style="--d:2">
+            <h3>분류 로직 <small>classifier.py</small></h3>
+            <ul class="steps">
+              <li data-tab="classify" data-lines="2,3"><i>1</i><div><b>규칙 먼저</b> <span>· 광고 머리말, 대량 발송, noreply</span></div></li>
+              <li data-tab="classify" data-lines="5,6,7"><i>2</i><div><b>못 정한 메일만 Solar</b> <span>· 6종 중 하나</span></div></li>
+              <li data-tab="classify" data-lines="9,10"><i>3</i><div><b>기한 검증</b> <span>· 메일에 날짜가 없으면 버림</span></div></li>
+              <li data-tab="classify" data-lines="11"><i>4</i><div><b>우선순위는 점수</b> <span>· 기한, 중요 발신자, 참조</span></div></li>
+            </ul>
+            <h3>답장 초안 로직 <small>assistant.py</small></h3>
+            <ul class="steps">
+              <li data-tab="draft" data-lines="2"><i>1</i><div><b>메일 + 방향을 벡터로</b> <span>· Upstage 임베딩</span></div></li>
+              <li data-tab="draft" data-lines="3,4"><i>2</i><div><b>pgvector 로 찾기</b> <span>· 참고 자료, 예전 답장</span></div></li>
+              <li data-tab="prompt" data-lines="4,5,7"><i>3</i><div><b>Solar 는 본문만</b> <span>· 관계없으면 관련 false</span></div></li>
+              <li data-tab="draft" data-lines="8,9,10"><i>4</i><div><b>인사·서명 틀은 코드가</b> <span>· 말투가 늘 같음</span></div></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===== 6. 검증 ===== -->
+      <article class="slide" data-title="4장 · 검증" data-bar="4장 · 검증">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>04</b>VERIFICATION</span>
+          <h2>받은 메일의 <em>86%</em>는 <button class="explain" id="explainBtn" aria-haspopup="dialog" title="눌러서 설명 보기">LLM 없이 규칙으로 분류<span class="q">?</span></button>했습니다</h2>
+        </div>
+        <div class="charts">
+          <div class="ccard rv" style="--d:1">
+            <h3>누가 분류했나</h3>
+            <div class="cs">12-07 받은 메일 66통 · 도넛 차트</div>
+            <div class="donut-wrap">
+              <div class="cbox" style="height:206px"><canvas id="chDonut" aria-label="규칙 57통, LLM 9통"></canvas><div class="center-lab"><div><b>66</b><small>통</small></div></div></div>
+              <ul class="legend">
+                <li><span class="sw hatch"></span><div><b>57통</b>규칙 <em>86% · Solar 호출 없음</em></div></li>
+                <li><span class="sw" style="background:var(--slate)"></span><div><b>9통</b>LLM <em>14% · 사람이 쓴 메일</em></div></li>
+              </ul>
+            </div>
+          </div>
+          <div class="ccard rv" style="--d:2">
+            <h3>요구사항 체크리스트</h3>
+            <div class="cs">직접 눌러 보고 예/아니요로 · 게이지 차트</div>
+            <div class="gauges">
+              <div><div class="gauge"><canvas id="chG1" aria-label="1차 10개 중 10개"></canvas><div class="center-lab"><div><b>10<small>/10</small></b><small>100%</small></div></div></div><div class="gauge-cap">1차 · 수업 제출본<small>12-07 모두 확인</small></div></div>
+              <div><div class="gauge"><canvas id="chG2" aria-label="2차 14개 중 11개"></canvas><div class="center-lab"><div><b>11<small>/14</small></b><small>79%</small></div></div></div><div class="gauge-cap">2차 · 백엔드 자동<small>3개는 실제 메일 확인 전</small></div></div>
+            </div>
+          </div>
+          <div class="ccard rv" style="--d:3">
+            <h3>새 메일 → 화면에 보이기까지</h3>
+            <div class="cs">요구 기준 2분(120초) · 가로 막대 차트</div>
+            <div class="cbox"><canvas id="chBar" aria-label="1차 앱 목록 55초, 2차 Discord 알림 약 20초"></canvas></div>
+          </div>
+        </div>
+        <div class="tests rv" style="--d:4">
+          <div class="th">테스트 입력 4개<small>1차 · requirements.md</small><span class="all">모두 예</span></div>
+          <div class="tc"><i>1</i><b>견적 요청 메일</b><span>55초 만에 목록 · 회신 필요 · 높음</span><em>예</em></div>
+          <div class="tc"><i>2</i><b>답장 방향 + 참고 자료</b><span>존댓말 · 금액 안 지어냄 · 임시보관함 저장</span><em>예</em></div>
+          <div class="tc"><i>3</i><b>빈 입력</b><span>안내 문장만 · Solar 호출 없음</span><em>예</em></div>
+          <div class="tc"><i>4</i><b>관계없는 답장 방향</b><span>「김치찌개 레시피」 → 다시 입력 안내 · 저장 버튼 꺼짐</span><em>예</em></div>
+        </div>
+      </article>
+
+      <!-- ===== 7. 시연 ===== -->
+      <article class="slide" data-title="5장 · 시연" data-bar="5장 · 시연">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>05</b>LIVE DEMO</span>
+          <h2>시연 순서: <em>넣을 입력</em>과 <em>화면에서 볼 곳</em></h2>
+        </div>
+        <div class="demo">
+          <ol class="dsteps rv" style="--d:1" id="dsteps">
+            <li class="on" data-s="0"><span class="num">1</span><div><h4>견적 요청 메일 보내기</h4><dl class="io"><dt>넣을 입력</dt><dd>Gmail → 네이버로 <q>A4 복사용지 200박스 견적을 12월 10일(목)까지 회신 부탁드립니다</q></dd><dt>볼 곳</dt><dd>Discord DM 알림 · 회신 필요 · 높음 · D-day</dd></dl></div></li>
+            <li data-s="1"><span class="num">2</span><div><h4>브리핑과 초안 열기</h4><dl class="io"><dt>넣을 입력</dt><dd>알림의 <q>브리핑</q> <q>초안 보기</q> 버튼</dd><dt>볼 곳</dt><dd>요점 · 할 일 · 기한, 존댓말 초안</dd></dl></div></li>
+            <li data-s="2"><span class="num">3</span><div><h4>말로 초안 고치기</h4><dl class="io"><dt>넣을 입력</dt><dd>초안 메시지에 답장으로 <q>유효기간 21일로</q></dd><dt>볼 곳</dt><dd>말한 부분만 바뀐 초안</dd></dl></div></li>
+            <li data-s="3"><span class="num">4</span><div><h4>임시보관함에 저장</h4><dl class="io"><dt>넣을 입력</dt><dd><q>저장해 줘</q> 또는 저장 버튼</dd><dt>볼 곳</dt><dd>📬 메일함에서 열기 → Re: 제목 초안</dd></dl></div></li>
+            <li data-s="4"><span class="num">5</span><div><h4>엇나간 입력 막기</h4><dl class="io"><dt>넣을 입력</dt><dd>웹 1차 화면 답장 방향에 <q>김치찌개 레시피 알려줘</q></dd><dt>볼 곳</dt><dd>"답장 방향을 다시 입력해 주세요" · 저장 버튼 꺼짐</dd></dl></div></li>
+          </ol>
+          <div class="mock rv" style="--d:2">
+            <div class="mt"><i></i><i></i><i></i><span id="mockTitle">Discord · InboxPilot DM</span></div>
+            <div class="screens" id="screens">
+              <!-- 1 알림 -->
+              <div class="scr show">
+                <div class="msg"><div class="ava">IP</div><div><div class="who">InboxPilot <small>오늘</small></div>
+                  <div class="embed"><div class="et"><span class="spot" data-tip="도착 약 20초">🔴 높음 · 회신 필요</span></div>
+                    <div class="row"><b>보낸 이</b><span>한빛상사 담당자</span></div>
+                    <div class="row"><b>제목</b><span>A4 복사용지 200박스 견적 요청</span></div>
+                    <div class="row"><b>기한</b><span>12/10(목) · D-2</span></div>
+                    <div class="row"><b>계정</b><span>네이버</span></div>
+                  </div>
+                  <div class="dbtn"><span class="pri">초안 보기</span><span>브리핑</span><span>분류 고치기</span></div>
+                </div></div>
+              </div>
+              <!-- 2 브리핑·초안 -->
+              <div class="scr">
+                <div class="msg"><div class="ava">IP</div><div><div class="who">InboxPilot <small>브리핑</small></div>
+                  <div class="embed"><div class="et">A4 복사용지 200박스 견적 회신 요청</div>
+                    <ul><li>• 지난주 요청한 견적을 다시 요청함</li><li>• 수량 200박스</li><li>▶ 할 일: 견적서 보낼 날짜 회신 · 기한 12/10(목)</li></ul></div>
+                </div></div>
+                <div class="msg"><div class="ava">IP</div><div><div class="who">InboxPilot <small>답장 초안</small></div>
+                  <div class="embed mid">안녕하세요.<br>요청하신 A4 복사용지 200박스 견적서는 12월 9일까지 보내 드리겠습니다. 금액은 첨부하는 견적서로 안내드리며, 유효기간은 발행일부터 14일입니다.<br>감사합니다.
+                    <div class="row" style="margin-top:6px"><b>자료</b><span>견적_회신_규칙.md</span></div></div>
+                </div></div>
+              </div>
+              <!-- 3 대화 수정 -->
+              <div class="scr">
+                <div class="msg"><div class="ava me">나</div><div><div class="who">나 <small>초안에 답장</small></div><div class="bubble">유효기간 21일로</div></div></div>
+                <div class="msg"><div class="ava">IP</div><div><div class="who">InboxPilot <small>고친 초안</small></div>
+                  <div class="embed mid">안녕하세요.<br>요청하신 A4 복사용지 200박스 견적서는 12월 9일까지 보내 드리겠습니다. 금액은 첨부하는 견적서로 안내드리며, 유효기간은 발행일부터 <mark class="spot" data-tip="말한 부분만 바뀜">21일</mark>입니다.<br>감사합니다.</div>
+                  <div class="dbtn"><span class="pri">임시보관함에 저장</span></div>
+                </div></div>
+              </div>
+              <!-- 4 저장 -->
+              <div class="scr">
+                <div class="msg"><div class="ava me">나</div><div><div class="who">나</div><div class="bubble">저장해 줘</div></div></div>
+                <div class="msg"><div class="ava">IP</div><div><div class="who">InboxPilot</div>
+                  <div class="embed mid"><div class="et">✅ 임시보관함에 저장했습니다</div>
+                    <div class="row"><b>받는 이</b><span>원 메일의 보낸 사람</span></div>
+                    <div class="row"><b>제목</b><span>Re: A4 복사용지 200박스 견적 요청</span></div>
+                    <div class="row"><b>보내기</b><span>앱은 보내지 않음 · 메일함에서 직접</span></div></div>
+                  <div class="dbtn"><span class="pri spot" data-tip="Re: 초안이 열림">📬 메일함에서 열기</span></div>
+                </div></div>
+              </div>
+              <!-- 5 엇나간 입력 (웹) -->
+              <div class="scr web-ui">
+                <div class="mailrow sel"><span class="tag">회신 필요</span><span>A4 복사용지 200박스 견적 요청</span><span class="tag g">높음</span></div>
+                <div class="mailrow"><span class="tag g">알림·결제</span><span>결제 완료 안내</span><span class="tag g">낮음</span></div>
+                <div style="margin-top:20px"><label>답장 방향</label><div class="inp">김치찌개 레시피 알려줘</div></div>
+                <div class="btns"><span class="b">답장 초안 만들기</span><span class="b off spot" data-tip="버튼 꺼짐">임시보관함에 저장</span></div>
+                <div class="warn">답장 방향을 다시 입력해 주세요</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===== 8. 마무리 ===== -->
+      <article class="slide" data-title="마무리 · 질문" data-bar="마무리">
+        <div class="head rv" style="--d:0">
+          <span class="eyebrow"><b>06</b>WRAP-UP</span>
+          <h2>아직 남은 확인, 그리고 <em>질문</em></h2>
+        </div>
+        <div class="end">
+          <div>
+          <ul class="todo rv" style="--d:1">
+            <li><div><b>첫 아침 정리</b><span>업무 시간 밖 메일이 미뤄졌다가 오전 8시에 한 통으로 오는지</span></div><em class="soon">12-09 08:00</em></li>
+            <li><div><b>네 칸 브리핑</b><span>첨부가 있는 실제 메일로 누가 · 내용 · 요구 · 할 일 네 칸 확인</span></div><em>확인 전</em></li>
+            <li><div><b>내 알림 규칙</b><span>말로 만든 규칙으로 실제 메일의 알림이 오고 안 오는지</span></div><em>확인 전</em></li>
+          </ul>
+            <div class="takeaway rv" style="--d:2"><b>배운 점</b> · LLM 은 판단과 글쓰기에만 쓰고, 규칙·점수·틀처럼 정할 수 있는 것은 코드로 두었습니다. 그래서 받은 메일 대부분은 Solar 를 부르지 않았고, 지어낸 기한이나 금액이 들어갈 자리를 줄였습니다.</div>
+          </div>
+          <div class="qa rv" style="--d:3">
+            <svg viewBox="0 0 260 220" aria-hidden="true">
+              <g class="px" style="--depth:-5"><circle cx="130" cy="110" r="92" fill="none" stroke="#9a9a9a" stroke-width="1.5" stroke-dasharray="5 6"/></g>
+              <g class="q-bub">
+                <path d="M62 52h136v92H118l-30 26v-26H62z" fill="#fff" stroke="#3a3a3a" stroke-width="2.6"/>
+                <rect x="74" y="64" width="112" height="68" fill="url(#hatchQ)"/>
+                <rect x="104" y="76" width="52" height="44" fill="#fff"/>
+                <text x="130" y="112" text-anchor="middle" font-size="40" font-weight="700" fill="#343d50" font-family="GMarketSans">?</text>
+              </g>
+              <defs><pattern id="hatchQ" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#3a3a3a" stroke-width="1.4"/></pattern></defs>
+            </svg>
+            <h3>Q &amp; A</h3>
+            <p>궁금한 점을 편하게 물어봐 주세요. 감사합니다.</p>
+            <a class="url" href="https://inboxpilot-web-production.up.railway.app" target="_blank" rel="noopener">inboxpilot-web-production.up.railway.app</a>
+          </div>
+        </div>
+      </article>
+
+      <!-- 4장: "LLM 없이 규칙으로 분류" 설명 창 -->
+      <div class="drawer-back" id="drawerBack"></div>
+      <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+        <div class="dh"><span>WHY RULES FIRST</span><button class="icon-btn" id="drawerClose" aria-label="설명 창 닫기">✕</button></div>
+        <div class="db">
+          <h3 id="drawerTitle">LLM 없이 규칙으로 분류한다는 것</h3>
+          <p class="dlead">새 메일이 오면 <b>classifier.py</b> 가 제목·보낸 주소·머리글·메일함 표시에서 신호를 뽑고, <b>rules.json</b> 규칙에 위에서부터 차례로 대 봅니다. 처음 맞는 규칙으로 분류하고, 어느 규칙에도 맞지 않을 때만 Solar 를 부릅니다.</p>
+          <ol class="dflow">
+            <li><div class="sig">제목 머리말</div><div class="ex">"(광고)" "[AD]" 로 시작</div><div class="to">광고·프로모션</div></li>
+            <li><div class="sig">메일함 표시</div><div class="ex">네이버 청구·결제·SNS·카페·프로모션 폴더, Gmail 프로모션·소셜 탭</div><div class="to">그 분류</div></li>
+            <li><div class="sig">SNS 도메인</div><div class="ex">instagram.com, band.us, cafe.naver.com …</div><div class="to">SNS·커뮤니티</div></li>
+            <li><div class="sig">자동 발송 + 낱말</div><div class="ex">List-Unsubscribe·Precedence: bulk 머리글, noreply 주소에 보안·결제 낱말 / 할인·쿠폰 낱말</div><div class="to">알림·결제 / 광고</div></li>
+            <li><div class="sig">공지 낱말</div><div class="ex">약관 개정, 개인정보 처리방침</div><div class="to">알림·결제</div></li>
+            <li class="llm"><div class="sig">어디에도 안 맞음</div><div class="ex">사람이 쓴 메일, 중요 발신자</div><div class="to">Solar 판단</div></li>
+          </ol>
+          <div class="dex">
+            <div class="dex-h">예시 한 통</div>
+            <div class="dex-row"><span>보낸 주소</span><b>noreply@쇼핑몰</b></div>
+            <div class="dex-row"><span>제목</span><b>[주문] 배송이 시작되었습니다</b></div>
+            <div class="dex-row"><span>맞은 규칙</span><b>noreply 주소 + 결제 낱말(배송)</b></div>
+            <div class="dex-row"><span>결과</span><b>알림·결제 · 낮음 · Solar 호출 0번</b></div>
+          </div>
+          <div class="dwhy">
+            <div><b>싸다</b>66통 중 57통은 Solar 를 부르지 않음</div>
+            <div><b>빠르다</b>규칙은 받는 즉시 결정</div>
+            <div><b>설명된다</b>이력 화면에 맞은 규칙 이름이 근거로 남음</div>
+            <div><b>고치기 쉽다</b>rules.json 값만 고치면 재시작 없이 다음 메일부터</div>
+          </div>
+        </div>
+      </aside>
+
+    </div>
+  </section>
+
+  <!-- 아래 막대 -->
+  <footer class="bottombar">
+    <button class="counter" id="counter" title="전체 슬라이드 보기 (O)"><b id="curNo">01</b> <span id="totNo">/ 09</span></button>
+    <span class="cur-title" id="curTitle">InboxPilot 소개 및 시연</span>
+    <span class="hint">마우스를 올려 보세요 · ← → 이동 · F 전체 화면</span>
+    <button class="icon-btn" id="prevBtn" aria-label="이전 슬라이드"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 2L4 8l6 6"/></svg></button>
+    <button class="icon-btn" id="nextBtn" aria-label="다음 슬라이드"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2l6 6-6 6"/></svg></button>
+    <div class="progress"><i id="prog"></i></div>
+  </footer>
+
+  <!-- 전체 슬라이드 보기 -->
+  <div class="overview" id="overview">
+    <div class="ov-box">
+      <div class="ov-head"><span>전체 슬라이드</span><button class="icon-btn" id="ovClose" aria-label="닫기">✕</button></div>
+      <div class="ov-grid" id="ovGrid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 소개 영상: 화면 전체를 덮는 층 -->
+<div class="vlayer" id="vlayer" aria-label="InboxPilot 소개 영상">
+  <video id="introVideo" src="media/inboxpilot-intro.mp4" muted playsinline preload="auto"></video>
+  <div class="vhint" id="vhint">→ 다음 장으로 · R 다시 보기</div>
+</div>
+
+<script>
+(() => {
+  const deck = document.getElementById('deck');
+  const slides = [...document.querySelectorAll('.slide')];
+  const N = slides.length;
+  const pad = n => String(n).padStart(2, '0');
+  let cur = 0;
+
+  /* ---- 화면 크기에 맞춰 무대 배율 ---- */
+  function fit() {
+    const s = Math.min(innerWidth / 1600, innerHeight / 900);
+    deck.style.setProperty('--s', s);
+  }
+  addEventListener('resize', fit); fit();
+
+  /* ---- 왼쪽 목차, 표지 폴더, 전체 보기 만들기 ---- */
+  const rail = document.getElementById('rail');
+  const ovGrid = document.getElementById('ovGrid');
+  slides.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.innerHTML = `${pad(i + 1)}<span>${s.dataset.title}</span>`;
+    b.onclick = () => go(i);
+    rail.appendChild(b);
+    const o = document.createElement('button');
+    o.innerHTML = `<small>${pad(i + 1)}</small><b>${s.dataset.title}</b>`;
+    o.onclick = () => { go(i); toggleOv(false); };
+    ovGrid.appendChild(o);
+  });
+  const chapters = [
+    ['1장 문제', '대상 · 불편 · 필요한 이유', 2],
+    ['2장 해결', '핵심 기능 2개', 3],
+    ['3장 구현', '구조 · 프롬프트 · 로직', 4],
+    ['4장 검증', '규칙 분류 · 테스트 결과', 6],
+    ['5장 시연', '넣을 입력과 볼 곳', 7],
+  ];
+  const folderSvg = `<svg viewBox="0 0 84 72" aria-hidden="true">
+      <path d="M6 12h24l6 7h42v49H6z" fill="#fff" stroke="#3a3a3a" stroke-width="2.4"/>
+      <g class="f-paper"><rect x="16" y="6" width="46" height="44" fill="#fff" stroke="#3a3a3a" stroke-width="2.4"/>
+        <path d="M23 16h22M23 24h32M23 32h28" stroke="#3a3a3a" stroke-width="2.4"/></g>
+      <path class="f-front" d="M14 34h66l-8 34H6z" stroke="#3a3a3a" stroke-width="2.4" stroke-linejoin="round"/></svg>`;
+  const folders = document.getElementById('folders');
+  chapters.forEach(([t, s, idx]) => {
+    const f = document.createElement('button');
+    f.className = 'folder';
+    f.innerHTML = `${folderSvg}<b>${t}</b><small>${s}</small>`;
+    f.onclick = () => go(idx);
+    folders.appendChild(f);
+  });
+
+  /* ---- 슬라이드 이동 ---- */
+  const winNo = document.getElementById('winNo'), winTtl = document.getElementById('winTtl');
+  const thumb = document.getElementById('thumb'), prog = document.getElementById('prog');
+  const curNo = document.getElementById('curNo'), curTitle = document.getElementById('curTitle');
+  function go(i, push = true) {
+    i = Math.max(0, Math.min(N - 1, i));
+    winEl.classList.remove('drawer-open');
+    slides[cur].classList.remove('active');
+    cur = i;
+    const s = slides[i];
+    // 다시 보여 줄 때 등장 효과가 다시 돌도록
+    void s.offsetWidth;
+    s.classList.add('active');
+    deck.classList.toggle('is-cover', i === 0);
+    winNo.textContent = i + 1;
+    winTtl.textContent = s.dataset.bar;
+    curNo.textContent = pad(i + 1);
+    curTitle.textContent = s.dataset.title;
+    prog.style.width = ((i + 1) / N * 100) + '%';
+    const trackH = document.querySelector('.scroll').clientHeight - 120;
+    thumb.style.top = (trackH * i / (N - 1)) + 'px';
+    [...rail.children].forEach((b, k) => b.setAttribute('aria-current', k === i));
+    document.getElementById('prevBtn').disabled = i === 0;
+    document.getElementById('nextBtn').disabled = i === N - 1;
+    if (push) history.replaceState(null, '', '#' + (i + 1));
+    if (s.querySelector('#chDonut')) runCharts();
+    if (s.querySelector('#dsteps')) showStep(0);
+    playIntro('video' in s.dataset);
+  }
+  document.getElementById('totNo').textContent = '/ ' + pad(N);
+
+  /* ---- 소개 영상: 들어오면 전체 화면으로 처음부터 자동 재생 ---- */
+  const vlayer = document.getElementById('vlayer'), introVideo = document.getElementById('introVideo');
+  function playIntro(on) {
+    vlayer.classList.toggle('on', on);
+    vlayer.classList.remove('ended');
+    if (on) {
+      introVideo.currentTime = 0;
+      introVideo.play().catch(() => {});
+      // 키보드·마우스로 넘어온 경우에만 브라우저가 전체 화면을 허락합니다
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      introVideo.pause();
+    }
+  }
+  introVideo.addEventListener('ended', () => vlayer.classList.add('ended'));
+  vlayer.addEventListener('click', () => { if (introVideo.paused) { if (introVideo.ended) introVideo.currentTime = 0; introVideo.play(); vlayer.classList.remove('ended'); } else introVideo.pause(); });
+  addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && vlayer.classList.contains('on')) playIntro(true); });
+
+  document.getElementById('prevBtn').onclick = () => go(cur - 1);
+  document.getElementById('nextBtn').onclick = () => go(cur + 1);
+
+  /* ---- 전체 보기, 전체 화면 ---- */
+  const ov = document.getElementById('overview');
+  function toggleOv(open) { ov.classList.toggle('open', open ?? !ov.classList.contains('open')); }
+  document.getElementById('counter').onclick = () => toggleOv(true);
+  document.getElementById('ovClose').onclick = () => toggleOv(false);
+  ov.addEventListener('click', e => { if (e.target === ov) toggleOv(false); });
+  function fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
+  }
+  document.getElementById('fsBtn').onclick = fullscreen;
+
+  addEventListener('keydown', e => {
+    if (winEl.classList.contains('drawer-open') && e.key !== 'Escape' && e.key !== 'Tab') { if (['ArrowRight','ArrowLeft','PageDown','PageUp',' '].includes(e.key)) { e.preventDefault(); drawer(false); } return; }
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+    else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(N - 1);
+    else if (e.key === 'f' || e.key === 'F') fullscreen();
+    else if (e.key === 'o' || e.key === 'O') toggleOv();
+    else if (e.key === 'Escape') { toggleOv(false); drawer(false); }
+  });
+
+  /* ---- 마우스를 따라 움직이는 깊이감 ---- */
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let tx = 0, ty = 0, mx = 0, my = 0;
+  addEventListener('pointermove', e => { tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1; });
+  document.addEventListener('pointerleave', () => { tx = 0; ty = 0; });
+  (function loop() {
+    if (!reduce) {
+      mx += (tx - mx) * 0.07; my += (ty - my) * 0.07;
+      deck.style.setProperty('--mx', mx.toFixed(4));
+      deck.style.setProperty('--my', my.toFixed(4));
+    }
+    requestAnimationFrame(loop);
+  })();
+
+  /* ---- 1장: 표 칸과 휴대폰 그림을 함께 움직이기 ---- */
+  const phones = [...document.querySelectorAll('.phone')];
+  document.querySelectorAll('.tbl > div[data-ph]').forEach(cell => {
+    const ph = phones[+cell.dataset.ph];
+    const on = v => { cell.classList.toggle('hov', v); ph.classList.toggle('hov', v); };
+    cell.addEventListener('mouseenter', () => on(true)); cell.addEventListener('mouseleave', () => on(false));
+    ph.addEventListener('mouseenter', () => on(true)); ph.addEventListener('mouseleave', () => on(false));
+  });
+
+  /* ---- 3장: 구조 그림 ---- */
+  const info = {
+    A: ['메일함', 'mailer.py · IMAP 읽기 전용', '네이버 INBOX·청구·결제·SNS·프로모션·카페·보낸편지함, Gmail INBOX·보낸편지함을 지켜봅니다. BODY.PEEK 로 읽어 메일함에서 읽음 처리되지 않습니다.'],
+    W: ['감시 프로그램', 'watcher.py · Railway worker', 'Gmail 은 IDLE 로 바로, 네이버는 60초마다 확인합니다. 폴더별 마지막 번호(UID)와 Message-ID 로 같은 메일은 한 번만 저장하고 다시 분류하지 않습니다.'],
+    C: ['분류 엔진', 'classifier.py · rules.json', `<p class="intro">받은 메일에서 제목·보낸 주소·머리글·메일함 표시를 신호로 뽑고, rules.json 규칙에 <b>위에서부터 차례로</b> 대 봅니다. 처음 맞는 규칙으로 분류하고 그 규칙 이름을 근거로 저장합니다.</p>
+      <ol class="rlist">
+        <li><span>제목이 "(광고)" "[AD]"로 시작 → <b>광고·프로모션</b></span></li>
+        <li><span>메일함 표시: 네이버 청구·결제·SNS·카페·프로모션 폴더, Gmail 프로모션·소셜 탭 → <b>그 분류</b></span></li>
+        <li><span>SNS 도메인(instagram.com, band.us 등) → <b>SNS·커뮤니티</b></span></li>
+        <li><span>자동 발송 신호(List-Unsubscribe 머리글, noreply 주소) + 제목 낱말: 보안·결제 → <b>알림·결제</b>, 할인·쿠폰 → <b>광고·프로모션</b></span></li>
+        <li class="llm"><span>어느 규칙에도 맞지 않거나 중요 발신자 → <b>Solar 판단</b></span></li>
+      </ol>`],
+    S: ['브리핑 · 초안', 'assistant.py · 프롬프트 5개', '분류별 브리핑(네 칸 / 5~10줄 / 3줄 / 한 줄)을 만들고, 회신 필요 메일은 참고 자료와 예전 답장을 찾아 존댓말 초안을 만듭니다.'],
+    L: ['Solar LLM', 'solar.py · chat, embed', '판단·브리핑·초안·대화 해석은 Solar chat, 검색용 벡터는 Upstage 임베딩. 답은 JSON 으로 받아 정해 둔 값인지 코드가 확인합니다.'],
+    B: ['Discord 봇', 'discord_bot.py', '15초마다 알림 대상을 확인해 내 DM 으로 보냅니다. 버튼과 대화로 초안 수정·저장·분류 정정. 업무 시간 밖이면 아침 8시 정리로 미룹니다.'],
+    I: ['임시보관함', 'IMAP APPEND · \\Draft', '받은 계정의 임시보관함에 Re: 제목 초안으로 넣습니다. 답장 머리글이 있어 원 메일과 같은 스레드로 묶이고, 앱은 메일을 보내지 않습니다.'],
+    D: ['DB', 'db.py · inboxpilot 스키마', 'Railway PostgreSQL + pgvector. mails, folder_sync, knowledge, sent_replies, notify_rules, discord_log 같은 표가 모두 inboxpilot 스키마 안에 있습니다.'],
+    K: ['참고 자료', 'knowledge/ · ingest.py', '견적 회신 규칙, 답장 말투 같은 .md 자료를 문단 단위로 임베딩해 DB 에 넣습니다. 바뀐 파일만 다시 넣습니다.'],
+    P: ['웹 화면', 'app.py · Streamlit', '4자리 로그인(5번 틀리면 10분 잠금). 대시보드, 이력, 알림 규칙, 직접 답장 쓰기(1차). DB 를 읽어 보여 줍니다.'],
+  };
+  const svg = document.getElementById('archSvg');
+  const infoBody = document.getElementById('infoBody'), infoTag = document.getElementById('infoTag');
+  const defaultInfo = infoBody.innerHTML;
+  function focusNode(k) {
+    svg.classList.add('focus');
+    const linked = new Set([k]);
+    svg.querySelectorAll('.edge, .elab').forEach(e => {
+      const on = e.dataset.a === k || e.dataset.b === k;
+      e.classList.toggle('on', on);
+      if (on) { linked.add(e.dataset.a); linked.add(e.dataset.b); }
+    });
+    svg.querySelectorAll('.node').forEach(n => { n.classList.toggle('on', linked.has(n.dataset.k)); n.classList.toggle('cur', n.dataset.k === k); });
+    const [t, f, p] = info[k];
+    const html = p.trim().startsWith('<');
+    infoTag.textContent = k === 'P' ? 'WEB' : (svg.querySelector(`.node[data-k="${k}"] .badge`).textContent);
+    infoBody.classList.remove('swap'); void infoBody.offsetWidth; infoBody.classList.add('swap');
+    infoBody.classList.toggle('long', html);
+    infoBody.innerHTML = `<h3>${t}</h3><div class="file">${f}</div>${html ? p : `<p>${p}</p>`}`;
+  }
+  function clearNode() {
+    svg.classList.remove('focus');
+    svg.querySelectorAll('.on, .cur').forEach(e => e.classList.remove('on', 'cur'));
+    infoTag.textContent = 'OVERVIEW'; infoBody.classList.remove('long'); infoBody.innerHTML = defaultInfo;
+  }
+  svg.querySelectorAll('.node').forEach(n => {
+    n.addEventListener('mouseenter', () => focusNode(n.dataset.k));
+    n.addEventListener('focus', () => focusNode(n.dataset.k));
+  });
+  svg.addEventListener('click', e => { if (!e.target.closest('.node')) clearNode(); });
+
+  /* ---- 3장: 코드 탭과 로직 단계 ---- */
+  const fnames = { prompt: 'assistant.py · REPLY_PROMPT', classify: 'classifier.py', draft: 'assistant.py' };
+  function showTab(name, lines = []) {
+    document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+    document.querySelectorAll('.pane').forEach(p => {
+      const show = p.dataset.pane === name;
+      if (show && !p.classList.contains('show')) p.classList.add('show');
+      if (!show) p.classList.remove('show');
+      p.querySelectorAll('.ln').forEach(l => l.classList.toggle('hl', show && lines.includes(l.dataset.l)));
+    });
+    document.getElementById('fname').textContent = fnames[name];
+  }
+  document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  document.querySelectorAll('.steps li').forEach(li => {
+    const act = () => {
+      document.querySelectorAll('.steps li').forEach(x => x.classList.toggle('on', x === li));
+      showTab(li.dataset.tab, li.dataset.lines.split(','));
+    };
+    li.addEventListener('mouseenter', act); li.addEventListener('click', act);
+  });
+
+  /* ---- 5장: 시연 단계와 화면 ---- */
+  const dsteps = [...document.querySelectorAll('#dsteps li')];
+  const scrs = [...document.querySelectorAll('#screens .scr')];
+  const screens = document.getElementById('screens'), mockTitle = document.getElementById('mockTitle');
+  function showStep(k) {
+    dsteps.forEach((li, j) => li.classList.toggle('on', j === k));
+    scrs.forEach((s, j) => s.classList.toggle('show', j === k));
+    const web = k === 4;
+    screens.classList.toggle('web', web);
+    mockTitle.textContent = web ? 'InboxPilot 웹 · 직접 답장 쓰기(1차)' : 'Discord · InboxPilot DM';
+  }
+  dsteps.forEach((li, k) => { li.addEventListener('mouseenter', () => showStep(k)); li.addEventListener('click', () => showStep(k)); });
+
+  /* ---- 4장: 설명 사이드 창 ---- */
+  const winEl = document.getElementById('win');
+  const winBody = winEl.querySelector('.win-body');
+  winBody.addEventListener('scroll', () => { winBody.scrollLeft = 0; winBody.scrollTop = 0; });
+  function drawer(open) {
+    winEl.classList.toggle('drawer-open', open);
+    if (open) document.getElementById('drawerClose').focus({ preventScroll: true });
+    winBody.scrollLeft = 0; winBody.scrollTop = 0;
+  }
+  document.getElementById('explainBtn').onclick = () => drawer(true);
+  document.getElementById('drawerClose').onclick = () => drawer(false);
+  document.getElementById('drawerBack').onclick = () => drawer(false);
+
+  /* ---- 4장: Chart.js 차트 ---- */
+  const INK = '#3a3a3a', SLATE = '#8296ad', NAVY = '#343d50', TRACK = '#e6e6e6';
+  function hatch(color = INK) {
+    const c = document.createElement('canvas'); c.width = c.height = 8;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 8, 8);
+    x.strokeStyle = color; x.lineWidth = 1.5; x.beginPath();
+    x.moveTo(0, 8); x.lineTo(8, 0); x.moveTo(-2, 2); x.lineTo(2, -2); x.moveTo(6, 10); x.lineTo(10, 6);
+    x.stroke();
+    return x.createPattern(c, 'repeat');
+  }
+  let charts = null;
+  function baseTooltip() {
+    return { backgroundColor: INK, titleColor: '#fff', bodyColor: '#fff', padding: 10, cornerRadius: 4, displayColors: false,
+      titleFont: { family: 'GMarketSans', weight: '500', size: 13 }, bodyFont: { family: 'GMarketSans', weight: '700', size: 14 } };
+  }
+  function gauge(id, v, max, color) {
+    return new Chart(document.getElementById(id), {
+      type: 'doughnut',
+      data: { labels: ['예', '확인 전'], datasets: [{ data: [v, max - v], backgroundColor: [color, TRACK], borderWidth: 0, borderRadius: [6, 0], hoverOffset: 4 }] },
+      options: { cutout: '80%', rotation: -90, maintainAspectRatio: false, devicePixelRatio: 3,
+        animation: { duration: 1400, easing: 'easeOutQuart' },
+        plugins: { legend: { display: false }, tooltip: { ...baseTooltip(), callbacks: { label: c => `${c.label} ${c.raw}개` } } } }
+    });
+  }
+  function runCharts() {
+    if (!window.Chart) return;
+    if (charts) { charts.forEach(c => { c.reset(); c.update(); }); return; }
+    Chart.defaults.font.family = 'GMarketSans';
+    Chart.defaults.color = '#3d3d3d';
+    const donut = new Chart(document.getElementById('chDonut'), {
+      type: 'doughnut',
+      data: { labels: ['규칙', 'LLM'], datasets: [{ data: [57, 9], backgroundColor: [hatch(), SLATE], borderColor: '#fff', borderWidth: 2, hoverOffset: 8 }] },
+      options: { cutout: '52%', maintainAspectRatio: false, devicePixelRatio: 3,
+        animation: { animateRotate: true, duration: 1300, easing: 'easeOutQuart' },
+        plugins: { legend: { display: false }, tooltip: { ...baseTooltip(), callbacks: { label: c => `${c.label} ${c.raw}통 (${Math.round(c.raw / 66 * 100)}%)` } } } }
+    });
+    const limit = {
+      id: 'limit',
+      afterDatasetsDraw(ch) {
+        const { ctx, chartArea: a, scales: { x, y } } = ch;
+        const px = x.getPixelForValue(120);
+        ctx.save();
+        ctx.setLineDash([5, 4]); ctx.strokeStyle = NAVY; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(px, a.top - 4); ctx.lineTo(px, a.bottom); ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = NAVY; ctx.font = '500 12px GMarketSans'; ctx.textAlign = 'right';
+        ctx.fillText('기준 2분', px - 6, a.top + 8);
+        // 막대 끝 값 표시
+        const meta = ch.getDatasetMeta(0);
+        ctx.fillStyle = INK; ctx.font = '700 15px GMarketSans'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        meta.data.forEach((bar, k) => ctx.fillText(ch.data.datasets[0].data[k] + '초' + (k === 1 ? ' 안팎' : ''), bar.x + 8, bar.y));
+        ctx.restore();
+      }
+    };
+    const bar = new Chart(document.getElementById('chBar'), {
+      type: 'bar',
+      data: { labels: [['1차', '앱 목록'], ['2차', 'Discord 알림']], datasets: [{ data: [55, 20], backgroundColor: [hatch(), hatch(NAVY)], borderColor: [INK, NAVY], borderWidth: 1.5, borderRadius: { topRight: 4, bottomRight: 4 }, borderSkipped: 'left', barThickness: 42 }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, devicePixelRatio: 3,
+        layout: { padding: { top: 14, right: 10 } },
+        animation: { duration: 1200, easing: 'easeOutQuart' },
+        scales: {
+          x: { min: 0, max: 150, grid: { color: '#eeeeee' }, border: { display: false }, ticks: { stepSize: 30, callback: v => v + '초', font: { size: 11.5 } } },
+          y: { grid: { display: false }, border: { color: INK, width: 1.5 }, ticks: { font: { size: 13.5, weight: '500' }, color: INK } }
+        },
+        plugins: { legend: { display: false }, tooltip: { ...baseTooltip(), callbacks: { title: c => c[0].label.replace(',', ' · '), label: c => `새 메일 도착 후 ${c.raw}초` } } } },
+      plugins: [limit]
+    });
+    charts = [donut, gauge('chG1', 10, 10, hatch()), gauge('chG2', 11, 14, NAVY), bar];
+  }
+
+  /* ---- 시작 ---- */
+  const start = parseInt(location.hash.slice(1), 10);
+  document.fonts.ready.then(() => go(Number.isFinite(start) ? start - 1 : 0, false));
+  slides[0].classList.add('active');
+})();
+</script>
+</body>
+</html>
