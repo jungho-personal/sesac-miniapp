@@ -27,7 +27,7 @@ https://inboxpilot-web-production.up.railway.app (숫자 4자리 로그인 비�
 | `discord_bot.py` | Discord 봇. 알림 대상 메일을 DM 으로 알리고(우선순위 색 Embed, 업무 시간 밖이면 미뤄 아침 정리 한 통으로), 버튼(초안 보기·브리핑·분류 고치기·임시보관함에 저장)과 대화로 초안 수정·저장·분류 정정을 합니다 |
 | `mailer.py` | 네이버·Gmail IMAP 읽기와 메일 해석, 중복 판별 값, 답장 메일 만들기, 받은 계정의 임시보관함에 저장, 메일함 웹 링크, 보낸 사람 표시 이름 |
 | `db.py` | Railway PostgreSQL(pgvector) 표 만들기와 읽고 쓰기. 모든 표는 `inboxpilot` 스키마 안에 있습니다 |
-| `solar.py` | Solar `chat` 함수와 Upstage 임베딩 `embed` 함수 |
+| `solar.py` | Solar 를 부르는 LangChain `ChatUpstage` 를 만드는 `llm` 함수와 Upstage 임베딩 `embed` 함수 |
 | `ingest.py`, `knowledge/` | `knowledge/` 의 `.md` 참고 자료를 문단 단위로 임베딩해 DB 에 넣습니다(바뀐 파일만) |
 | `start.py`, `railpack.json` | Railway 시작 명령. 서비스 변수 `APP_ROLE` 이 web 이면 화면, worker 면 감시 프로그램(+ Discord 봇)을 띄웁니다 |
 | `.env.example` | 변수 이름만 적힌 본보기. 값은 `.env` 에만 적습니다 |
@@ -110,12 +110,12 @@ def draft_reply(mail, direction):
     chunks = db.search_knowledge(query)                               # pgvector 코사인 거리로 참고 자료 찾기
     examples = db.search_sent_replies(query)                          # 비슷한 예전 답장(말투 예시, 본문만)
     ...
-    data = ask_json(REPLY_PROMPT, "\n\n".join(parts), ...)            # Solar 호출, 답에서 JSON 만 꺼냄(깨지면 한 번 더)
-    if data.get("관련") is not True:
+    data = ask(REPLY_PROMPT, "\n\n".join(parts), Reply, ...)         # ChatUpstage 구조화 출력 → Reply 객체(맞지 않으면 한 번 더)
+    if not data.related:
         return {"초안": "", "자료": [], "예시 수": 0}                  # 관계없는 방향 → "다시 입력" 안내
-    used = [name for name in (data.get("쓴 자료") or []) if name in names]
-    body = split_draft(str(data.get("초안", "")))[1]                  # Solar 가 인사·맺음을 넣었어도 걷어 냄
-    draft = compose_draft(honorific(mail, data.get("호칭")), body) if body else ""   # 틀은 코드가 붙임
+    used = [name for name in data.used if name in names]
+    body = split_draft(data.body)[1]                                  # Solar 가 인사·맺음을 넣었어도 걷어 냄
+    draft = compose_draft(honorific(mail, data.name), body) if body else ""   # 틀은 코드가 붙임
     return {"초안": draft, "자료": used, "예시 수": len(examples)}
 ```
 
@@ -126,7 +126,7 @@ def draft_reply(mail, direction):
 - `CHAT_PROMPT`: Discord 에서 사용자의 말을 초안 수정 / 저장 / 분류 변경 / 답변 중 하나로 해석
 - `RULE_PROMPT`: 말로 적은 알림 규칙을 보낸 사람·제목 낱말·알림 받기/끄기 칸으로(규칙을 저장할 때 한 번만 부름)
 
-모든 Solar 답은 JSON 으로 받아 정해 둔 값인지 코드가 확인하고, 아니면 받지 않고 다음 확인 때 다시 시도합니다.
+모든 Solar 호출은 `solar.py` 의 `llm()`(LangChain `ChatUpstage`)으로 하고, 답은 구조화 출력으로 받습니다. 함수마다 `assistant.py` 의 스키마(`Judgment`, `Reply`, 브리핑 4종, `ChatTurn`, `NotifyRule`)를 함께 보내 칸 이름과 값의 종류(분류 6종, 행동 4종 등)를 정하고, 스키마와 맞지 않는 답은 한 번 더 묻고 그래도 안 되면 받지 않고 다음 확인 때 다시 시도합니다.
 
 ### 테스트 결과
 
@@ -188,6 +188,26 @@ def draft_reply(mail, direction):
 - [v] 아래 "프롬프트와 수정 이력" 표에 기록이 쌓였습니다
 - [v] 저장소에 API 키가 없습니다
 
+## STEP 2 기법 적용
+
+- 적용한 기법: LangChain 호출(ChatUpstage), 구조화 출력
+- 적용한 곳(파일과 함수):
+  - `solar.py` 의 `llm` 함수: requests 로 부르던 `chat` 함수를 지우고, `ChatUpstage(model="solar-mini-4-5")` 를 만들어 돌려줌(호출 제한 시간 120초, 실패 시 다시 보내기 1번)
+  - `assistant.py` 의 `ask` 함수(예전 `ask_json`): `llm().with_structured_output(스키마, method="json_schema")` 로 묻고, 스키마에 맞춘 객체를 돌려줌. 로그에 입력·출력 토큰 수를 남김
+  - `assistant.py` 의 스키마 8개와 이를 쓰는 함수 5개: `Judgment` → `judge_mail`(분류 판단), `DetailBrief`·`NormalBrief`·`SummaryBrief`·`OnelineBrief` → `brief_mail`(브리핑 4형식), `Reply` → `draft_reply`(답장 초안), `ChatTurn` → `chat_about_mail`(Discord 대화), `NotifyRule` → `parse_rule`(알림 규칙)
+  - `app.py` 의 `error_text`, `run_feature`: ChatUpstage 의 호출 오류(openai 오류)도 401·403·429 한글 안내로 보여 줌
+- 달라진 점: 전에는 프롬프트에 `형식: {"분류": ..., "근거": ...}` 처럼 JSON 모양을 글로 적고, 답에서 `{` 와 `}` 사이를 잘라 `json.loads` 로 읽었습니다. 그래서 칸이 빠지거나, 분류가 6종이 아닌 말로 오거나, 목록이어야 할 요약·요점이 글 한 덩어리로 오는 경우를 코드가 하나씩 검사하고 고쳐야 했습니다. 지금은 칸 이름과 값의 종류를 스키마로 정해 Solar 에 함께 보냅니다. 분류는 `Literal` 로 6종 중 하나, Discord 행동은 4종 중 하나, 알림 규칙 행동은 2종 중 하나만 받고, 요약·요점은 처음부터 목록으로 받습니다. 프롬프트의 "형식" 줄과 "JSON 하나만 답한다" 문장, 값 검사 코드가 빠졌습니다. 칸 이름은 alias 로 한글("분류", "요구 행동")을 그대로 보내 프롬프트의 규칙 문장은 바꾸지 않았습니다. 견적 요청 테스트 메일 한 통으로 다섯 함수를 다시 불러 보니, 판단은 회신 필요·기한 2026-12-10·요약 3줄, 브리핑 4형식, 관련 있는 방향의 초안과 관계없는 방향("김치찌개 레시피")의 빈 초안, Discord 말 4개(고쳐 줘 / 넣어 줘 / 분류 틀림 / 질문)의 행동 4종, 알림 규칙 2개와 규칙이 아닌 말의 거절이 모두 정해진 칸으로 나왔습니다
+
+### 전부터 쓰고 있던 기법
+
+STEP 2 에서 배운 기법 중 아래는 1차·2차를 만들며 이미 쓰고 있었습니다(이번에 바꾸지 않음).
+
+| 기법 | 어디에서 | 어떻게 쓰고 있나 |
+|---|---|---|
+| 프롬프트 엔지니어링 | `assistant.py` 의 `JUDGE_PROMPT`, `REPLY_PROMPT`, `BRIEF_PROMPT` + `BRIEF_FORMATS`, `CHAT_PROMPT`, `RULE_PROMPT`, `AUTO_DIRECTION` | 프롬프트마다 역할("업무 메일을 판단하는 도우미", "브리핑하는 비서")을 먼저 정하고, 할 일과 판단 기준(분류 6종의 뜻, 기한을 적는 조건, 설명이 더 필요한 경우)을 항목별로 나눠 적음. 금액·날짜·이름은 원 메일·답장 방향·참고 자료에 있는 것만 쓰고, 정하지 않은 값은 `[확인 필요]` 로 두게 하는 제약을 모든 생성 프롬프트에 넣음. `RULE_PROMPT` 에는 문장 → 칸 예시 쌍 3개(few-shot), `REPLY_PROMPT` 에는 관계없는 요청의 예(요리법, 잡담)를 넣음. 브리핑은 분류와 첨부 여부에 따라 형식(네 칸 / 5~10줄 / 3줄 / 한 줄)별 지시를 골라 붙임 |
+| 컨텍스트 엔지니어링 | `assistant.py` 의 `mail_text`, `judge_mail`, `brief_mail`, `draft_reply`, `chat_about_mail`, `compose_draft` | 한 번의 호출에 넣을 것을 자리별로 나눠 구성함. 본문은 3,000자(`BODY_LIMIT`)까지만 넣고, 판단에는 받은 날짜·요일, 첨부파일 이름, 참조로만 받았는지, 중요 발신자인지를 앞에 붙임. 답장 초안은 `[원 메일]` `[답장 방향]` `[참고 자료]` `[예전 답장 예시]` 자리로 나누고, 참고 자료(knowledge 폴더)와 내가 실제로 보낸 예전 답장을 pgvector 로 찾아 비슷한 것만 넣음(저장해 둔 지난 답장을 다시 넣는 장기 메모리). Discord 대화는 `[원 메일]` `[분류]` `[브리핑]` `[지금 답장 초안]` `[사용자의 말]` 자리로 넣음. 인사·내 소개·맺음·서명은 LLM 에 맡기지 않고 코드가 내 이름(MY_NAME)으로 붙여 출력을 줄임. 규칙으로 정할 수 있는 메일(광고, 대량 발송, 결제 알림)은 LLM 을 아예 부르지 않음 |
+| Jev | 쓰지 않음 | 분류가 LLM 판단의 일부(기한, 요구 행동, 요약과 함께 한 번에 뽑음)라 따로 떼지 않았음. 쓰려면 Timely Router 키를 따로 받아야 함 |
+
 ## 프롬프트와 수정 이력
 
 Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENTS.md 의 README 자동 기록 규칙).
@@ -233,3 +253,5 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 | 2026-12-08 | 쓰지 않기로 한 Railway 발표 서버 관련 파일을 확인하고 정리 | slides_server.py(지움), start.py, .claude/launch.json | Railway 발표용 서비스는 만들지 않기로 해서 slides_server.py 를 지우고, start.py 의 APP_ROLE=slides 역할을 빼서 원래대로(web, worker) 되돌리고, 실행 설정의 slides(8520) 항목을 뺌. Railway 에 발표용 서비스가 없는 것도 확인함. 남의 자료(디자인 레퍼런스 PDF, 모션그래픽 레퍼런스 영상)를 올리지 않게 막는 .gitignore 줄은 그대로 둠 |
 | 2026-12-08 | kjh-web-prj Playground 의 inboxpilot 탭을 inboxpilot-presentation 으로 바꾸고, 새 inboxpilot 탭에 배포된 InboxPilot 화면(inboxpilot-web) 띄우기 | (kjh-web-prj 저장소) frontend/src/pages/InboxPilot.tsx(새 파일), InboxPilotSlides.tsx, App.tsx, Sidebar.tsx, Playground.tsx, PROJECT_CONTEXT.txt, SYNC.md | 발표 자료 탭 주소와 이름을 inboxpilot-presentation 으로 옮기고, 새 inboxpilot 탭에서 Railway 에 배포된 InboxPilot 웹 화면을 iframe 으로 보여 줌(새 창으로 열기 링크, 로그인은 앱 자체의 4자리 로그인 그대로). 앱이 iframe 을 막는 헤더를 보내지 않는 것과 로그인 화면이 뜨는 것을 확인함 |
 | 2026-12-08 | 자동 발송 표시 때문에 '알림·결제'로 분류돼 알림이 오지 않은 소개 제안 메일처럼, '요청'·'답변'·'회신' 등 답장이나 후속 조치를 바라는 메일은 LLM 이 판단해 알림이 오게 | rules.json, classifier.py | rules.json 에 답장·후속 조치 낱말 목록(reply_request_keywords: 요청, 회신, 답변, 답장, 부탁, 문의, 검토, 제안, 될까요, 주시면 등)을 더함. classifier.py 는 이 낱말을 제목과 본문에서 찾고, 자동 발송 표시는 있지만 결제·보안·공지·광고 낱말이 없는 메일에서 낱말이 걸리면 '알림·결제'로 정하지 않고 LLM 에 넘김(근거에 걸린 낱말을 남김). 결제·광고 낱말이 걸린 메일과 뉴스레터(List-Unsubscribe)는 그대로 규칙으로 처리. 예시 신호 6개로 규칙 결과 확인 |
+| 2026-12-09 | 남은 TODO 확인, MY_NAME 넣음·8501 예전 서버 끄기 반영, 아침 정리에 웹툰 구매 메일이 올라온 원인(알림 규칙) 확인 | SUMMARY.md | 9절 TODO 에서 MY_NAME·8501 서버 끄기를 완료로 체크(8502 예전 서버는 남음), 알림 규칙 확인 결과(웹툰 구매 규칙이 🔕 가 아니라 🔔 로 저장됨, 예약 안내 규칙은 없음)와 첫 아침 정리의 범위·순서 확인을 적음 |
+| 2026-12-12 | 7일차 주말 과제: solar.py 의 chat 호출을 LangChain ChatUpstage 로 바꾸고 구조화 출력 적용, 이미 쓰고 있던 기법(프롬프트·컨텍스트 엔지니어링)은 README 에 정리 | solar.py, assistant.py, app.py, pyproject.toml, uv.lock, AGENTS.md, SUMMARY.md, README.md | langchain-upstage 패키지 추가. solar.py 의 requests 기반 chat 을 지우고 ChatUpstage 를 만드는 llm 함수(제한 시간 120초, 다시 보내기 1번)를 둠. assistant.py 의 ask_json 을 ask 로 바꿔 with_structured_output(json_schema) 로 묻고, 분류 판단·브리핑 4형식·답장 초안·Discord 대화·알림 규칙 스키마 8개(한글 alias)를 만들어 다섯 함수가 객체로 받게 함. 프롬프트의 형식 줄과 값 검사 코드를 뺌. app.py 는 openai 호출 오류도 상태 코드별 한글 안내로 보여 줌. AGENTS.md 의 'solar.py 의 chat 함수를 쓴다' 규칙과 SUMMARY.md·README 파일 안내의 solar.py 설명을 llm(ChatUpstage)으로 고침. README 에 STEP 2 기법 적용 절(적용한 기법, 이미 쓰던 기법 표)을 더함. 테스트 메일로 다섯 함수를 실제 호출해 확인(DB 가 접속 시간 초과라 초안의 자료 검색은 파일 내용으로 대신함) |

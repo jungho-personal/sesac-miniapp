@@ -13,4 +13,5 @@ dependencies = [
     "imapclient>=4.3.0",
     "discord-py>=2.4",
     "holidays>=0.110",
+    "langchain-upstage>=0.7.7",
 ]

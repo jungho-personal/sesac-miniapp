@@ -2,19 +2,21 @@
 # 화면(app.py)과 감시 프로그램(watcher.py)이 같이 씁니다. 프롬프트와 생성 파라미터는 여기서 바꿉니다.
 # 분류 전체 흐름(규칙 먼저, LLM 은 필요할 때만, 우선순위 점수)은 classifier.py 에 있습니다.
 # 분류가 끝난 메일의 브리핑과 자동 답장 초안은 generate 가 만듭니다(감시 프로그램이 자동으로 부름).
-import json
+# 답은 구조화 출력으로 받습니다: 칸 이름과 값의 종류를 아래 스키마(BaseModel)로 정해 ChatUpstage 에 함께 보내고,
+# 스키마에 맞춘 객체로 받습니다. 그래서 프롬프트에는 '형식' 줄을 쓰지 않고, 칸마다 쓸 내용은 스키마의 description 에 적습니다.
 import os
 import re
 from datetime import timedelta, timezone
+from typing import Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
 
 import db
-from solar import chat, embed
+from solar import embed, llm
 
 JUDGE_PROMPT = (
-    "너는 업무 메일을 판단하는 도우미다. 규칙으로 분류하지 못한 메일 한 통을 읽고 JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
-    '형식: {"분류": "아래 6개 중 하나", "근거": "그렇게 판단한 이유 한 문장", '
-    '"기한": "YYYY-MM-DD 또는 null", "요구 행동": "상대가 나에게 바라는 행동 한 문장, 없으면 빈 글", '
-    '"설명 더 필요": true 또는 false, "요약": ["한 줄", "한 줄", "한 줄"]}\n'
+    "너는 업무 메일을 판단하는 도우미다. 규칙으로 분류하지 못한 메일 한 통을 읽고 정해진 칸에 맞춰 답한다.\n"
     "분류 기준:\n"
     "- 회신 필요: 상대가 내 답장(회신, 확인, 의견)을 기다린다\n"
     "- 일정·요청: 답장보다 행동이 필요하다(회의 참석, 자료 제출, 결재, 기한 있는 처리)\n"
@@ -28,9 +30,7 @@ JUDGE_PROMPT = (
     "요약은 3줄 이내로 쓰고, 메일에 없는 금액, 날짜, 이름은 쓰지 않는다."
 )
 REPLY_PROMPT = (
-    "너는 업무 메일 답장을 쓰는 도우미다. 원 메일, 사용자가 정한 답장 방향, 참고 자료, 예전 답장 예시를 받아 JSON 하나만 답한다. "
-    "다른 글은 쓰지 않는다.\n"
-    '형식: {"관련": true 또는 false, "호칭": "상대 이름 또는 빈 글", "초안": "답장 본문", "쓴 자료": ["참고한 자료 파일 이름", ...]}\n'
+    "너는 업무 메일 답장을 쓰는 도우미다. 원 메일, 사용자가 정한 답장 방향, 참고 자료, 예전 답장 예시를 받아 정해진 칸에 맞춰 답한다.\n"
     "답장 방향이 이 메일에 답장하는 내용과 관계없는 요청(예: 요리법, 잡담, 다른 작업 지시)이면 관련을 false, 초안을 빈 글로 한다.\n"
     "관련이 true 이면 존댓말로 5문장 이내의 답장 본문을 쓴다.\n"
     "인사('안녕하세요'), 내 소개, 맺음('감사합니다'), 서명은 프로그램이 정해진 틀로 붙이므로 '초안'에 쓰지 않는다. "
@@ -51,7 +51,7 @@ REPLY_INTRO = "{me}입니다."
 REPLY_CLOSING = "감사합니다."
 REPLY_SIGNATURE = "{me} 드림."
 BRIEF_PROMPT = (
-    "너는 메일함을 열기 전에 사용자에게 메일 한 통을 브리핑하는 비서다. JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
+    "너는 메일함을 열기 전에 사용자에게 메일 한 통을 브리핑하는 비서다. 정해진 칸에 맞춰 답한다.\n"
     "공통 규칙: 메일에 없는 금액, 날짜, 이름, 수량은 쓰지 않는다. 첨부파일은 이름만 알 수 있으므로 내용을 추측하지 않는다. "
     "사용자를 '나'로 보고, 반말 대신 '~함', '~필요' 같은 짧은 메모체로 쓴다. "
     "보낸 사람 메일 주소, 받은 시각, 제목, 분류 이름(회신 필요, 일정·요청 등)은 알림에 따로 나오므로 다시 쓰지 않는다. "
@@ -62,28 +62,22 @@ BRIEF_PROMPT = (
 EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 REPLY_WORDS = re.compile(r"회신|답장|답변|알려\s*주|연락\s*주|확인\s*부탁|reply|let me know", re.IGNORECASE)
 BRIEF_FORMATS = {
-    # 형식마다 Solar 에 주는 지시. 바꿀 자리: 줄 수와 칸 이름
+    # 형식마다 Solar 에 주는 지시. 칸 이름과 칸마다 쓸 내용은 아래 브리핑 스키마(BRIEF_SCHEMAS)에 있습니다
+    # 바꿀 자리: 줄 수와 칸 이름
     "detail": (
-        '형식: {"발신자": "누가 어떤 관계로 보냈는지 1~2줄", "내용": "메일 내용 1~3줄", '
-        '"요구": "상대가 나에게 요구하는 것과 기한 1~3줄", "할 일": "내가 하면 좋을 일 1~3줄", "답장 필요": true 또는 false}\n'
         "칸마다 줄은 줄바꿈(\\n)으로 나누고, 한 줄은 40자 안팎의 짧은 메모로 쓴다. "
         "첨부파일이 있으면 '내용' 칸에 첨부파일 이름과 확인이 필요하다는 점을 적고, 없으면 첨부 이야기는 쓰지 않는다. 발신자를 본문·서명으로 알 수 없으면 '발신자' 칸에 입력의 '보낸 사람 표시'를 한 줄만 쓴다."
     ),
     "normal": (
-        '형식: {"한 줄 요약": "무엇 때문에 온 메일인지 40자 이내 한 줄", "요점": ["한 줄", ...], '
-        '"할 일": "내가 할 일 한 줄", "답장 필요": true 또는 false}\n'
         "요점은 3~7줄로, 핵심 내용과 상대의 요구 사항(날짜·수량 포함)을 한 줄에 하나씩 쓴다. "
         "입력에 첨부파일 목록이 있을 때만 요점에 그 이름을 적고, 목록이 없으면 첨부 이야기는 쓰지 않는다. "
         "한 줄 요약과 할 일은 요점과 같은 말을 되풀이하지 않는다. 기한은 따로 붙이므로 '할 일'에 쓰지 않는다."
     ),
-    "summary": '형식: {"브리핑": ["한 줄", "한 줄", "한 줄"], "답장 필요": false}\n브리핑은 3줄 이내 요약이다.',
-    "oneline": (
-        '형식: {"브리핑": "한 줄", "답장 필요": false}\n'
-        "무슨 서비스의 어떤 알림인지 한 줄로 쓴다. 금액이나 기한(납부일, 만료일)이 메일에 있으면 함께 쓴다."
-    ),
+    "summary": "브리핑은 3줄 이내 요약이다.",
+    "oneline": "무슨 서비스의 어떤 알림인지 한 줄로 쓴다. 금액이나 기한(납부일, 만료일)이 메일에 있으면 함께 쓴다.",
 }
-# 네 칸 이름: 발신자가 누구인지 / 어떤 내용인지 / 무엇을 요구하는지 / 내가 뭘 하면 좋을지
-DETAIL_SECTIONS = [("발신자", "👤 누가"), ("내용", "📄 내용"), ("요구", "🙋 요구"), ("할 일", "✅ 할 일")]
+# 네 칸 이름: 발신자가 누구인지 / 어떤 내용인지 / 무엇을 요구하는지 / 내가 뭘 하면 좋을지(스키마의 칸 이름, 화면 제목)
+DETAIL_SECTIONS = [("sender", "👤 누가"), ("content", "📄 내용"), ("request", "🙋 요구"), ("todo", "✅ 할 일")]
 # 브리핑에 끼어든 머리말·분류 이름을 지웁니다(프롬프트로 막아도 가끔 씀)
 BRIEF_NOISE = re.compile(r"^(보낸\s*사람|발신자)\s*:\s*|(회신 필요|일정·요청|참고·공유|알림·결제)\s*(분류|메일)(로|이며|이고|임)?[,.]?\s*")
 # 자동 초안의 답장 방향. 사용자가 방향을 주지 않으므로 지어내지 않고 빈칸으로 두게 합니다
@@ -93,9 +87,7 @@ AUTO_DIRECTION = (
 )
 CHAT_PROMPT = (
     "너는 Discord 에서 사용자와 메일 한 통을 두고 대화하는 비서다. 원 메일, 브리핑, 지금 답장 초안, 사용자의 말을 받아 "
-    "JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
-    '형식: {"행동": "초안 수정" 또는 "저장" 또는 "분류 변경" 또는 "답변", "초안": "고친 답장 본문 전체", '
-    '"분류": "바꿀 분류", "답": "사용자에게 할 말 한두 문장"}\n'
+    "정해진 칸에 맞춰 답한다. '행동'은 아래 넷 중 하나다.\n"
     "- 초안 수정: 사용자가 초안의 말투, 내용, 길이를 바꾸라고 하거나, 초안이 없는데 답장을 써 달라고 하면. "
     "고치거나 새로 쓴 본문 전체를 '초안'에 쓴다. 사용자가 말한 부분만 고치고 나머지 문장은 그대로 둔다\n"
     "- 저장: 사용자가 지금 초안을 임시보관함에 저장(또는 '이대로 넣어 줘')하라고 하면. 초안은 빈 글로 둔다\n"
@@ -107,10 +99,7 @@ CHAT_PROMPT = (
     "문단은 빈 줄(\\n\\n)로 나눈다. 존댓말로 쓴다."
 )
 RULE_PROMPT = (
-    "너는 사용자가 자연어로 적은 메일 알림 규칙을 칸으로 바꾸는 도우미다. JSON 하나만 답한다. 다른 글은 쓰지 않는다.\n"
-    '형식: {"보낸 사람": "보낸 주소·도메인·이름에 들어 있을 글자, 없으면 빈 글", '
-    '"제목 낱말": "제목에 들어 있을 글자 하나, 없으면 빈 글", "행동": "알림 받기" 또는 "알림 끄기", '
-    '"확인": "사용자가 다시 볼 한 문장, 규칙을 바꿀 수 없으면 그 이유"}\n'
+    "너는 사용자가 자연어로 적은 메일 알림 규칙을 칸으로 바꾸는 도우미다. 정해진 칸에 맞춰 답한다.\n"
     "프로그램은 보낸 사람과 제목 낱말을 '그 글자가 들어 있는지'로만 맞춰 본다(둘 다 적으면 둘 다 맞아야 함). "
     "그러므로 사용자가 말한 회사·서비스 이름이나 주소를 짧고 정확하게 옮기고, 사용자가 말하지 않은 조건은 더하지 않는다. "
     "'알려 줘', '받고 싶어', '놓치지 않게'는 알림 받기, '알리지 마', '끄기', '필요 없어'는 알림 끄기다. "
@@ -119,6 +108,71 @@ RULE_PROMPT = (
     "'wallstreetenglish 메일은 다 알려 줘' → 보낸 사람 'wallstreetenglish', 제목 낱말 빈 글, 행동 알림 받기. "
     "보낸 사람과 제목 낱말이 모두 비면 안 된다. 알림 규칙이 아닌 말이면 둘 다 빈 글로 두고 확인에 이유를 적는다."
 )
+
+
+# ---------- 구조화 출력 스키마 ----------
+# 칸 이름(alias)은 프롬프트에서 부르는 한글 이름 그대로 Solar 에 보내고, 코드에서는 영문 속성 이름으로 씁니다
+Category = Literal["회신 필요", "일정·요청", "참고·공유", "알림·결제", "광고·프로모션", "SNS·커뮤니티"]
+
+
+class Judgment(BaseModel):
+    category: Category = Field(alias="분류", description="분류 기준에 따른 6개 분류 중 하나")
+    reason: str = Field(alias="근거", description="그렇게 판단한 이유 한 문장")
+    deadline: str | None = Field(alias="기한", description="YYYY-MM-DD. 메일에 기한 표현이 없으면 null")
+    action: str = Field(alias="요구 행동", description="상대가 나에게 바라는 행동 한 문장. 없으면 빈 글")
+    needs_detail: bool = Field(alias="설명 더 필요", description="3줄 요약으로는 무엇을 해야 할지 알기 어려우면 true")
+    summary: list[str] = Field(alias="요약", description="메일 요약. 한 항목에 한 줄씩, 3줄 이내")
+
+
+class Reply(BaseModel):
+    related: bool = Field(alias="관련", description="답장 방향이 이 메일에 답장하는 내용이면 true, 관계없는 요청이면 false")
+    name: str = Field(alias="호칭", description="상대 사람 이름. 알 수 없으면 빈 글")
+    body: str = Field(alias="초안", description="답장 본문. 관련이 false 이면 빈 글")
+    used: list[str] = Field(alias="쓴 자료", description="실제로 참고한 자료 파일 이름 목록")
+
+
+class DetailBrief(BaseModel):
+    sender: str = Field(alias="발신자", description="누가 어떤 관계로 보냈는지 1~2줄")
+    content: str = Field(alias="내용", description="메일 내용 1~3줄")
+    request: str = Field(alias="요구", description="상대가 나에게 요구하는 것과 기한 1~3줄")
+    todo: str = Field(alias="할 일", description="내가 하면 좋을 일 1~3줄")
+    reply_needed: bool = Field(alias="답장 필요", description="상대가 내 답장을 기다리면 true")
+
+
+class NormalBrief(BaseModel):
+    head: str = Field(alias="한 줄 요약", description="무엇 때문에 온 메일인지 40자 이내 한 줄")
+    points: list[str] = Field(alias="요점", description="핵심 내용과 요구 사항. 한 항목에 한 줄씩 3~7개")
+    todo: str = Field(alias="할 일", description="내가 할 일 한 줄")
+    reply_needed: bool = Field(alias="답장 필요", description="상대가 내 답장을 기다리면 true")
+
+
+class SummaryBrief(BaseModel):
+    lines: list[str] = Field(alias="브리핑", description="3줄 이내 요약. 한 항목에 한 줄씩")
+    reply_needed: bool = Field(alias="답장 필요", description="상대가 내 답장을 기다리면 true")
+
+
+class OnelineBrief(BaseModel):
+    line: str = Field(alias="브리핑", description="무슨 서비스의 어떤 알림인지 한 줄")
+    reply_needed: bool = Field(alias="답장 필요", description="상대가 내 답장을 기다리면 true")
+
+
+BRIEF_SCHEMAS = {"detail": DetailBrief, "normal": NormalBrief, "summary": SummaryBrief, "oneline": OnelineBrief}
+
+
+class ChatTurn(BaseModel):
+    action: Literal["초안 수정", "저장", "분류 변경", "답변"] = Field(alias="행동", description="사용자의 말에 맞는 행동 하나")
+    draft: str = Field(alias="초안", description="초안 수정이면 고친 답장 본문 전체, 아니면 빈 글")
+    category: str = Field(alias="분류", description="분류 변경이면 바꿀 분류, 아니면 빈 글")
+    answer: str = Field(alias="답", description="사용자에게 할 말 한두 문장")
+
+
+class NotifyRule(BaseModel):
+    sender: str = Field(alias="보낸 사람", description="보낸 주소·도메인·이름에 들어 있을 글자. 없으면 빈 글")
+    subject: str = Field(alias="제목 낱말", description="제목에 들어 있을 글자 하나. 없으면 빈 글")
+    action: Literal["알림 받기", "알림 끄기"] = Field(alias="행동", description="알림 받기 또는 알림 끄기")
+    note: str = Field(alias="확인", description="사용자가 다시 볼 한 문장. 규칙으로 바꿀 수 없으면 그 이유")
+
+
 MODEL = "solar-mini-4-5"
 TEMPERATURE = 0.3  # 낮을수록 같은 입력에 비슷한 답이 나옵니다
 MAX_TOKENS = 2000  # 답 길이의 상한(토큰 수). 작으면 답이 중간에 잘립니다
@@ -136,19 +190,21 @@ def mail_text(mail):
     return f"보낸 사람: {mail['sender']}\n제목: {mail['subject']}\n받은 시각: {received}\n\n{mail['body'][:BODY_LIMIT]}"
 
 
-def ask_json(system, user, log, tries=2):
-    # Solar 에 묻고 답에서 JSON 을 꺼냅니다. JSON 모양이 깨져 있으면 한 번 더 묻고, 그래도 깨지면 ValueError 가 납니다
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+def ask(system, user, schema, log, tries=2):
+    # ChatUpstage 에 스키마를 함께 보내 구조화 출력으로 묻고, 스키마에 맞춘 객체를 돌려줍니다
+    # 답이 스키마와 맞지 않으면(칸이 빠짐, 정한 값이 아님) 한 번 더 묻고, 그래도 안 되면 ValueError 가 납니다
+    model = llm(model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
+    structured = model.with_structured_output(schema, method="json_schema", include_raw=True)
+    messages = [SystemMessage(content=system), HumanMessage(content=user)]
     for attempt in range(1, tries + 1):
-        print(f"[Solar 호출] {log}" + (f" (다시 묻기 {attempt - 1})" if attempt > 1 else ""), flush=True)
-        result = chat(messages, model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
-        content = result["choices"][0]["message"]["content"]
-        start, end = content.find("{"), content.rfind("}")
-        try:
-            return json.loads(content[start : end + 1], strict=False)  # 글 안의 줄바꿈을 그대로 둔 답도 받습니다
-        except json.JSONDecodeError:
-            if attempt == tries:
-                raise
+        result = structured.invoke(messages)
+        usage = result["raw"].usage_metadata or {}
+        print(f"[Solar 호출] {log}" + (f" (다시 묻기 {attempt - 1})" if attempt > 1 else "")
+              + f" 토큰 {usage.get('input_tokens', '?')}+{usage.get('output_tokens', '?')}", flush=True)
+        if result["parsed"] is not None:
+            return result["parsed"]
+        if attempt == tries:
+            raise ValueError(f"답이 스키마와 맞지 않습니다: {result['parsing_error']}")
 
 
 def classify(mail):
@@ -171,20 +227,15 @@ def judge_mail(mail, sig):
         extra.append("나는 받는 사람이 아니라 참조(CC)로 받았다")
     if sig["important"]:
         extra.append("보낸 사람은 내가 지정한 중요 발신자다")
-    data = ask_json(JUDGE_PROMPT, "\n".join(extra) + "\n\n" + mail_text(mail), f"판단: {mail['subject']}")
-    category = data.get("분류")
-    if category not in classifier.CATEGORIES:
-        raise ValueError("분류가 정한 값이 아닙니다")
-    summary = data.get("요약") or []
-    if isinstance(summary, str):
-        summary = [line for line in summary.splitlines() if line.strip()]
+    # 분류는 스키마의 Literal 로 6개 중 하나만 받으므로, 예전처럼 정한 값인지 따로 검사하지 않습니다
+    data = ask(JUDGE_PROMPT, "\n".join(extra) + "\n\n" + mail_text(mail), Judgment, f"판단: {mail['subject']}")
     return {
-        "분류": category,
-        "근거": str(data.get("근거", "")),
-        "기한": classifier.parse_deadline(data.get("기한")),
-        "요구 행동": str(data.get("요구 행동") or ""),
-        "설명 더 필요": data.get("설명 더 필요") is True,
-        "요약": [str(line) for line in summary[:3]],
+        "분류": data.category,
+        "근거": data.reason,
+        "기한": classifier.parse_deadline(data.deadline),
+        "요구 행동": data.action,
+        "설명 더 필요": data.needs_detail,
+        "요약": [line.strip() for line in data.summary if line.strip()][:3],
     }
 
 
@@ -218,33 +269,28 @@ def brief_mail(mail, kind):
         extra.append(f"상대가 바라는 행동: {mail['requested_action']}")
     if mail.get("attachments"):
         extra.append("첨부파일: " + ", ".join(mail["attachments"][:10]))
-    data = ask_json(BRIEF_PROMPT + BRIEF_FORMATS[kind], "\n".join(extra) + "\n\n" + mail_text(mail),
-                    f"브리핑({kind}): {mail['subject']}")
+    # 형식마다 스키마가 달라서(네 칸 / 요점 목록 / 3줄 / 한 줄) 형식에 맞는 스키마로 묻습니다
+    data = ask(BRIEF_PROMPT + BRIEF_FORMATS[kind], "\n".join(extra) + "\n\n" + mail_text(mail), BRIEF_SCHEMAS[kind],
+               f"브리핑({kind}): {mail['subject']}")
     if kind == "detail":
         parts = []
         for key, title in DETAIL_SECTIONS:
-            text = str(data.get(key) or "").strip()
-            if not text:
-                raise ValueError(f"네 칸 브리핑에 '{key}' 칸이 없습니다")
-            lines = [clean_line(line) for line in text.splitlines() if clean_line(line)]
+            lines = [clean_line(line) for line in getattr(data, key).splitlines() if clean_line(line)]
+            if not lines:
+                raise ValueError(f"네 칸 브리핑의 '{title}' 칸이 비어 있습니다")
             parts.append(title + "\n" + "\n".join(f"  {line}" for line in lines))
         briefing = "\n".join(parts)
     elif kind == "normal":
         # 한 줄 요약 → • 요점 3~7줄 → ▶ 할 일 / 기한. 기한은 LLM 이 아니라 분류 때 검증한 값을 씁니다
-        points = data.get("요점") or []
-        if isinstance(points, str):
-            points = points.splitlines()
-        points = [clean_line(p) for p in points if clean_line(p)][:8]
-        head = clean_line(data.get("한 줄 요약"))
-        todo = re.sub(r"^할\s*일\s*:\s*", "", clean_line(data.get("할 일")))
+        points = [clean_line(p) for p in data.points if clean_line(p)][:8]
+        head = clean_line(data.head)
+        todo = re.sub(r"^할\s*일\s*:\s*", "", clean_line(data.todo))
         if not head or not points:
             raise ValueError("브리핑이 비어 있습니다")
         due = f"{mail['deadline']:%m/%d}({'월화수목금토일'[mail['deadline'].weekday()]})" if mail.get("deadline") else "없음"
         briefing = "\n".join([head] + [f"• {p}" for p in points] + [f"▶ 할 일: {todo or '-'} / 기한: {due}"])
     else:
-        lines = data.get("브리핑") or []
-        if isinstance(lines, str):
-            lines = lines.splitlines()
+        lines = data.lines if kind == "summary" else data.line.splitlines()
         limit = {"summary": 3, "oneline": 1}[kind]
         lines = [clean_line(line) for line in lines if clean_line(line)][:limit]
         if not lines:
@@ -252,7 +298,7 @@ def brief_mail(mail, kind):
         briefing = "\n".join(lines)
     # 프롬프트로 막아도 메일 주소를 적는 경우가 있어, 보낸 사람 이름(없으면 메일 아이디)으로 바꿉니다
     briefing = EMAIL_ADDRESS.sub(shown, briefing)
-    return briefing, data.get("답장 필요") is True
+    return briefing, data.reply_needed
 
 
 def generate(mail):
@@ -280,12 +326,10 @@ def generate(mail):
 
 def parse_rule(text):
     # 자연어 알림 규칙 → {"sender", "subject", "action"(notify/mute), "note"}. 규칙을 저장할 때 한 번만 부릅니다
-    data = ask_json(RULE_PROMPT, text.strip(), "알림 규칙 바꾸기")
-    action = {"알림 받기": "notify", "알림 끄기": "mute"}.get(str(data.get("행동", "")).strip())
-    sender = str(data.get("보낸 사람") or "").strip()
-    subject = str(data.get("제목 낱말") or "").strip()
-    note = str(data.get("확인") or "").strip()
-    if not action or not (sender or subject):
+    data = ask(RULE_PROMPT, text.strip(), NotifyRule, "알림 규칙 바꾸기")
+    action = {"알림 받기": "notify", "알림 끄기": "mute"}[data.action]  # 스키마가 두 값만 받습니다
+    sender, subject, note = data.sender.strip(), data.subject.strip(), data.note.strip()
+    if not (sender or subject):
         raise ValueError(note or "알림 규칙으로 바꾸지 못했습니다")
     return {"sender": sender, "subject": subject, "action": action, "note": note}
 
@@ -356,19 +400,17 @@ def chat_about_mail(mail, text):
     parts = [f"[원 메일]\n{mail_text(mail)}", f"[분류] {mail.get('category')}",
              f"[브리핑]\n{mail.get('briefing') or '없음'}", f"[지금 답장 초안]\n{body or '없음'}",
              f"[사용자의 말]\n{text}"]
-    data = ask_json(CHAT_PROMPT, "\n\n".join(parts), f"Discord 대화: {mail['subject']}")
-    action = data.get("행동")
-    if action not in ("초안 수정", "저장", "분류 변경", "답변"):
-        action = "답변"
-    category = data.get("분류")
+    data = ask(CHAT_PROMPT, "\n\n".join(parts), ChatTurn, f"Discord 대화: {mail['subject']}")
+    action = data.action  # 스키마가 네 행동 중 하나만 받습니다
+    category = data.category.strip()
     if action == "분류 변경" and category not in classifier.CATEGORIES:
         action = "답변"
-    draft = split_draft(str(data.get("초안") or ""))[1]
+    draft = split_draft(data.draft)[1]
     if action == "초안 수정" and not draft:
         action = "답변"
     if draft:
         draft = compose_draft(name, draft)  # 고친 본문에 같은 틀(같은 호칭)을 다시 붙입니다
-    return {"행동": action, "초안": draft, "분류": category, "답": str(data.get("답") or "").strip()}
+    return {"행동": action, "초안": draft, "분류": category, "답": data.answer.strip()}
 
 
 def search_text(mail, direction):
@@ -393,12 +435,13 @@ def draft_reply(mail, direction):
                                                      for e in examples))
 
     names = sorted({c["source"] for c in chunks})
-    data = ask_json(REPLY_PROMPT, "\n\n".join(parts), f"답장 초안: {mail['subject']} (자료 {len(chunks)}개, 예시 {len(examples)}개)")
-    if data.get("관련") is not True:
+    data = ask(REPLY_PROMPT, "\n\n".join(parts), Reply,
+               f"답장 초안: {mail['subject']} (자료 {len(chunks)}개, 예시 {len(examples)}개)")
+    if not data.related:
         return {"초안": "", "자료": [], "예시 수": 0}
-    used = [name for name in (data.get("쓴 자료") or []) if name in names]
-    body = split_draft(str(data.get("초안", "")))[1]  # Solar 가 인사·맺음을 넣었어도 걷어 내고 틀을 붙입니다
-    draft = compose_draft(honorific(mail, data.get("호칭")), body) if body else ""
+    used = [name for name in data.used if name in names]  # 찾아 넣은 자료에 실제로 있는 이름만 남깁니다
+    body = split_draft(data.body)[1]  # Solar 가 인사·맺음을 넣었어도 걷어 내고 틀을 붙입니다
+    draft = compose_draft(honorific(mail, data.name), body) if body else ""
     return {"초안": draft, "자료": used, "예시 수": len(examples)}
 
 

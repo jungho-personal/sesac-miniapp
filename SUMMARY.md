@@ -1,7 +1,7 @@
 # InboxPilot 작업 요약 (AI 세션 인수인계용)
 
 새 AI 세션은 이 파일을 먼저 읽고, 그다음 `AGENTS.md` → `requirements.md`(맨 아래 "2차 요구사항") 순서로 읽는다.
-마지막 갱신: 2026-12-08 (2차 1~9단계 구현·배포·push. 감시 시간 제약·아침 정리(8), 내 알림 규칙(9). 문서 최신화와 TODO 정리)
+마지막 갱신: 2026-12-09 (TODO 점검·알림 규칙 확인. 2차 1~9단계 구현·배포·push. 감시 시간 제약·아침 정리(8), 내 알림 규칙(9). 문서 최신화와 TODO 정리)
 
 ---
 
@@ -19,7 +19,7 @@
 
 - **작업 전에 `requirements.md` 를 읽는다.** "Codex" 라고 적힌 지시는 Claude 에도 똑같이 적용된다(`CLAUDE.md`)
 - 실행은 `uv run streamlit run app.py`, 패키지는 `uv add`(pip 금지)
-- Solar 호출은 `solar.py` 의 `chat` 을 쓴다(프롬프트·파라미터는 `assistant.py`)
+- Solar 호출은 `solar.py` 의 `llm`(LangChain `ChatUpstage`) 을 쓴다(프롬프트·구조화 출력 스키마·파라미터는 `assistant.py`)
 - 답, 화면 글, 커밋 메시지는 **한국어**
 - **하지 말 것**: `.env` 열기·고치기 / API 키·실명·연락처·메일 주소를 코드·README·화면 글·답에 적기 / `.github/` 수정 / 묻지 않고 파일 지우기 / `app.py` 의 "바꿀 자리" 주석 지우기
 - **README 자동 기록**: 파일을 바꾸는 요청마다 `README.md` 맨 아래 "프롬프트와 수정 이력" 표에 한 줄(날짜 | 요청 요약 | 바꾼 파일 | 바꾼 내용)을 더한다. 앞 줄은 고치지 않는다. 다른 파일을 고친 뒤 README 에 기록만 한 것은 "바꾼 파일"에 README 를 적지 않는다(README 를 직접 고쳐 달라는 요청일 때만 적는다)
@@ -57,7 +57,7 @@ app.py(st.navigation: 대시보드 → 이력 → 알림 규칙 → 직접 답�
 | `worktime.py` | 업무 시간 판단(한국 시각): `is_work_time`, `is_urgent`(알림·결제 높음), `digest_window`(직전 업무일 end ~ 오늘 digest_at), `digest_due`. 값은 `rules.json` 의 `work_hours`, 공휴일은 `holidays` 패키지(KR, 대체공휴일 포함) |
 | `mailer.py` | `display_sender`(보낸 사람 표시 이름. 비었거나 null·이름없음 같은 값이면 메일 아이디(@ 앞), 주소도 없으면 "-" — Discord·대시보드·이력·브리핑이 같이 씀), IMAP 읽기·해석(`MailItem`, `dedup_key`), 답장 메일 만들기(Re:, In-Reply-To, References), 임시보관함 저장(IMAP APPEND `\Draft`). SMTP 발송 함수는 남아 있지만 앱은 쓰지 않음 |
 | `db.py` | 스키마(`SCHEMA_SQL`, `init_db` 는 여러 번 불러도 안전한 마이그레이션) + 모든 읽기·쓰기 함수 |
-| `solar.py` | `chat`(solar-mini-4-5), `embed`(Upstage embedding-query/passage, 4096차원) |
+| `solar.py` | `llm`(ChatUpstage, solar-mini-4-5), `embed`(Upstage embedding-query/passage, 4096차원) |
 | `ingest.py`, `knowledge/` | 참고 자료 `.md` 를 문단 단위로 임베딩해 DB 에 넣음(바뀐 파일만) |
 | `start.py`, `railpack.json` | Railway 시작 명령 `python start.py`, `APP_ROLE=web/worker` 로 역할 선택 |
 | `.env.example` | 변수 이름만: `UPSTAGE_API_KEY`, `NAVER_*`, `GMAIL_*`(EMAIL, APP_PASSWORD, IMAP/SMTP 서버·포트·보안), `LOGIN_PASSWORD`, `DATABASE_URL`, `DISCORD_BOT_TOKEN`, `DISCORD_USER_ID` |
@@ -162,12 +162,13 @@ app.py(st.navigation: 대시보드 → 이력 → 알림 규칙 → 직접 답�
 ## 9. 앞으로 할 일 (TODO, 2026-12-08 기준)
 
 ### 내가(사용자) 할 일
-- [ ] `MY_NAME` 을 `.env` 와 Railway 변수(web·worker)에 넣기(안 넣으면 초안이 "감사합니다."로 끝나고 소개·서명 줄이 없음)
-- [ ] 8501 에 켜 둔 예전 Streamlit 서버 끄기(사이드바에 아이콘 없이 "app" 이 보이는 예전 화면). 54815·54816 DB 터널은 12-08 에 모두 닫음
+- [x] `MY_NAME` 을 `.env` 와 Railway 변수(web·worker)에 넣기(12-09 완료)
+- [x] 8501 에 켜 둔 예전 Streamlit 서버 끄기(12-09 끔. 8502 에도 12-07 에 켠 예전 서버가 남아 있음)
 - [ ] 알림을 못 받았던 두 메일(noreply 예약 안내, 행사 안내)의 보낸 사람에 이력의 🔔 버튼으로 규칙 만들기, 웹툰 구매 내역 같은 알림은 🔕 규칙(제목 낱말은 실제 제목의 "구매")
+  - 12-09 확인: 행사 안내(한국AI·SW산업협회, business@sw.or.kr)는 🔔 규칙 있음. 예약 안내 규칙은 없음. **웹툰 구매 규칙이 🔕 가 아니라 🔔 알림 받기로 저장돼 있어** 12-09 아침 정리에 ⚪낮음 웹툰 구매 6통이 올라옴(코드 문제 아님)
 
 ### 실제 메일로 확인할 것 (코드는 있음)
-- [ ] 12-09(수) 08:00 첫 아침 정리: 범위(12-08 18:00 ~ 12-09 08:00), 순서, 메뉴로 고른 카드와 버튼(초안 보기·브리핑·분류 고치기·저장)
+- [ ] 12-09(수) 08:00 첫 아침 정리: 범위(12-08 18:00 ~ 12-09 08:00)·받은 수·순서는 12-09 에 확인. 메뉴로 고른 카드와 버튼(초안 보기·브리핑·분류 고치기·저장)은 아직
 - [ ] 18시 뒤 시험 메일이 바로 오지 않고 이력에 "아침 정리 대기"로 보이는지, 보안·결제 실패 메일은 밤에도 바로 오는지
 - [ ] 내 알림 규칙: 🔔 규칙에 걸린 알림·결제 낮음/광고 메일이 알림으로 오는지(광고는 한 줄 브리핑 붙음), 🔕 규칙에 걸린 메일이 오지 않는지, 이력 Discord 칸에 "내 규칙"이 보이는지
 - [ ] 새 Discord Embed 알림 → 버튼 → 대화 수정 → 저장 → 📬 메일함 링크 전체 흐름(7단계 모양으로)

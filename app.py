@@ -6,6 +6,7 @@
 import imaplib
 import os
 
+import openai  # ChatUpstage 가 안에서 openai SDK 로 호출하므로, 호출 실패도 openai 오류로 옵니다
 import psycopg
 import requests
 import streamlit as st
@@ -20,7 +21,7 @@ from assistant import kst_text
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
 # 프롬프트와 생성 파라미터는 감시 프로그램과 같이 쓰므로 assistant.py 에 있습니다
-# (CLASSIFY_PROMPT, REPLY_PROMPT, MODEL, TEMPERATURE, MAX_TOKENS)
+# (JUDGE_PROMPT, REPLY_PROMPT 같은 프롬프트, 구조화 출력 스키마, MODEL, TEMPERATURE, MAX_TOKENS)
 LIST_LIMIT = 50  # 목록에 보여 줄 최근 메일 수
 REFRESH_SECONDS = 30  # 새 메일이 저장됐는지 확인하는 간격(초)
 
@@ -43,8 +44,13 @@ def feature_2(mail, direction):
 
 def error_text(error):
     # 호출 실패를 상태 코드별 한글 안내로 바꿉니다
-    if isinstance(error, requests.HTTPError):
+    # 답장 초안은 ChatUpstage(openai 오류)와 임베딩 embed(requests 오류)를 함께 부르므로 둘 다 봅니다
+    code = None
+    if isinstance(error, openai.APIStatusError):
+        code = error.status_code
+    elif isinstance(error, requests.HTTPError):
         code = error.response.status_code
+    if code is not None:
         if code == 401:
             return "키가 맞지 않습니다(401). .env 의 UPSTAGE_API_KEY 를 확인합니다. 배포한 앱은 Streamlit Secrets 를 확인합니다."
         if code == 403:
@@ -66,7 +72,7 @@ def run_feature(feature, *inputs):
             return feature(*inputs)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError):  # 답이 예상과 다른 모양일 때
         st.error("Solar 가 예상과 다른 응답을 돌려줬습니다. 잠시 뒤 다시 누릅니다.")
-    except requests.RequestException as error:
+    except (openai.APIError, requests.RequestException) as error:
         st.error(error_text(error))
     except psycopg.Error:
         st.error("DB 에 연결하지 못했습니다. .env 의 DATABASE_URL 을 확인합니다.")
